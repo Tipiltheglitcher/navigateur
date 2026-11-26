@@ -98,6 +98,29 @@
   .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   .btn.primary:hover { background: var(--accent-2); }
 
+  /* Page de résultats */
+  .serp { height: 100%; overflow: auto; background: #fff; color: #202124; }
+  .serp-bar { position: sticky; top: 0; z-index: 3; display: flex; gap: 8px; padding: 14px 20px; background: #fff;
+    border-bottom: 1px solid #e5e7eb; }
+  .serp-bar input { flex: 1; max-width: 640px; height: 42px; padding: 0 18px; border: 1px solid #dadce0; border-radius: 999px;
+    font-size: 16px; outline: 0; color: #202124; }
+  .serp-bar input:focus { border-color: var(--accent); box-shadow: 0 1px 6px rgba(32,33,36,.2); }
+  .serp-bar button { padding: 0 20px; border-radius: 999px; background: var(--accent); color: #fff; font-weight: 600; }
+  .serp-body { max-width: 760px; padding: 10px 20px 40px; }
+  .serp-msg { color: #5f6368; }
+  .serp .gsc-control-cse { padding: 0 !important; border: 0 !important; background: transparent !important; font-family: inherit !important; }
+  .serp .gsc-result { padding: 10px 0 !important; }
+  .setup { padding: 10px 0; line-height: 1.6; }
+  .setup h3 { margin: 10px 0; }
+  .setup a { color: #1a0dab; }
+  .setup code { background: #f1f3f4; padding: 1px 6px; border-radius: 4px; }
+  .cse-form { display: flex; gap: 8px; margin: 10px 0 24px; }
+  .cse-form input { flex: 1; max-width: 360px; height: 40px; padding: 0 14px; border: 1px solid #dadce0; border-radius: 8px; font-size: 15px; outline: 0; }
+  .cse-form input:focus { border-color: var(--accent); }
+  .setup .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+  .setup .btn { color: #202124; background: #f1f3f4; border-color: #dadce0; }
+  .setup .btn.primary { color: #fff; background: var(--accent); border-color: var(--accent); }
+
   /* Toast */
   #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%) translateY(20px); opacity: 0;
     background: var(--panel-2); border: 1px solid var(--border); padding: 10px 16px; border-radius: 999px;
@@ -155,11 +178,14 @@
     "github.com", "linkedin.com", "amazon.", "netflix.com", "discord.com", "chatgpt.com",
     "openai.com", "claude.ai", "twitch.tv", "pinterest.", "spotify.com", "whatsapp.com",
     "microsoft.com", "live.com", "outlook.com", "apple.com", "bing.com", "duckduckgo.com",
-    "yahoo.com", "leboncoin.fr", "lemonde.fr", "stackoverflow.com", "snapchat.com"
+    "yahoo.com", "leboncoin.fr", "lemonde.fr", "stackoverflow.com", "snapchat.com", "google."
   ];
 
+  // Identifiant du moteur Google « Programmable Search » (programmablesearchengine.google.com).
+  // Peut aussi être collé directement depuis la page de recherche du site.
+  const CSE_ID_DEFAULT = "";
+
   const DEFAULT_SHORTCUTS = [
-    { name: "Google", url: "https://www.google.com/?igu=1" },
     { name: "Wikipédia", url: "https://fr.wikipedia.org/" },
     { name: "Wiktionnaire", url: "https://fr.wiktionary.org/" },
     { name: "OpenStreetMap", url: "https://www.openstreetmap.org/export/embed.html?bbox=-5.5,41.2,9.8,51.2&layer=mapnik" },
@@ -171,7 +197,9 @@
     get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
   };
-  let shortcuts = store.get("nav.shortcuts", DEFAULT_SHORTCUTS);
+  let shortcuts = store.get("nav.shortcuts", DEFAULT_SHORTCUTS).filter(s => !/[?&]igu=1/.test(s.url));
+  let cseId = store.get("nav.cse", CSE_ID_DEFAULT);
+  const SEARCH = "about:search?q=";
 
   const $ = s => document.querySelector(s);
   const tabsEl = $("#tabs"), viewsEl = $("#views"), urlInput = $("#url");
@@ -192,7 +220,7 @@
     if (/^https?:\/\//i.test(s)) return fixUrl(s);
     const looksLikeUrl = !/\s/.test(s) && (/^[\w-]+(\.[\w-]+)+(:\d+)?(\/.*)?$/.test(s) || /^localhost(:\d+)?/.test(s));
     if (looksLikeUrl) return fixUrl("https://" + s);
-    return "https://www.google.com/search?igu=1&q=" + encodeURIComponent(s);
+    return SEARCH + encodeURIComponent(s);
   }
 
   // Rend certains sites compatibles avec l'affichage intégré
@@ -200,8 +228,12 @@
     try {
       const url = new URL(u);
       const h = url.hostname.replace(/^www\./, "");
-      // Google : le paramètre igu=1 autorise l'affichage intégré
-      if (/^google\.[a-z.]+$/.test(h) && !url.searchParams.has("igu")) url.searchParams.set("igu", "1");
+      // Google : on affiche nos propres résultats (google.com refuse d'être intégré en Europe)
+      if (/^google\.[a-z.]+$/.test(h)) {
+        const q = url.searchParams.get("q");
+        if (q) return SEARCH + encodeURIComponent(q);
+        if (url.pathname === "/" || url.pathname === "/webhp") return "about:home";
+      }
       // YouTube : on passe par le lecteur intégrable
       if (h === "youtube.com" || h === "m.youtube.com") {
         const v = url.searchParams.get("v");
@@ -278,6 +310,7 @@
   function render(tab, url) {
     tab.view.innerHTML = "";
     if (url === "about:home") return renderHome(tab);
+    if (url.startsWith(SEARCH)) return renderSearch(tab, decodeURIComponent(url.slice(SEARCH.length)));
     if (isBlocked(url)) return renderBlocked(tab, url);
 
     const bar = document.createElement("div");
@@ -331,6 +364,92 @@
     if (tab.id === activeId) setTimeout(() => input.focus(), 0);
   }
 
+  // ---------- Recherche Google intégrée ----------
+  let cseReady = null;
+  function loadCse() {
+    if (cseReady) return cseReady;
+    cseReady = new Promise((resolve, reject) => {
+      window.__gcse = { parsetags: "explicit", callback: resolve };
+      const s = document.createElement("script");
+      s.src = "https://cse.google.com/cse.js?cx=" + encodeURIComponent(cseId);
+      s.async = true;
+      s.onerror = () => { cseReady = null; reject(); };
+      document.head.appendChild(s);
+      setTimeout(() => window.google?.search?.cse?.element ? resolve() : (cseReady = null, reject()), 8000);
+    });
+    return cseReady;
+  }
+
+  function renderSearch(tab, q) {
+    const el = document.createElement("div");
+    el.className = "serp";
+    el.innerHTML = `
+      <form class="serp-bar"><input spellcheck="false" placeholder="Rechercher sur Google"><button>Rechercher</button></form>
+      <div class="serp-body"></div>`;
+    const input = el.querySelector("input"), body = el.querySelector(".serp-body");
+    input.value = q;
+    el.querySelector("form").addEventListener("submit", e => {
+      e.preventDefault();
+      const u = normalize(input.value);
+      if (u) navigate(tab, u);
+    });
+    tab.view.appendChild(el);
+
+    if (!cseId) return renderSearchSetup(tab, q, body);
+
+    const gname = "g" + tab.id + "_" + Date.now();
+    const box = document.createElement("div");
+    box.id = gname;
+    body.appendChild(box);
+    // Les clics sur un résultat s'ouvrent dans l'onglet au lieu de quitter le site
+    box.addEventListener("click", e => {
+      const a = e.target.closest("a[href]");
+      if (!a) return;
+      const href = a.dataset.ctorig || a.href;
+      if (!/^https?:/.test(href)) return;
+      e.preventDefault(); e.stopPropagation();
+      navigate(tab, fixUrl(href));
+    }, true);
+    loadCse().then(() => {
+      const cse = google.search.cse.element;
+      cse.render({ div: gname, tag: "searchresults-only", gname, attributes: { linkTarget: "_self", enableHistory: false } });
+      cse.getElement(gname).execute(q);
+    }).catch(() => {
+      body.innerHTML = `<p class="serp-msg">Impossible de charger la recherche Google. Si tu utilises Brave, baisse le bouclier (icône du lion) pour ce site puis actualise.</p>`;
+    });
+  }
+
+  function renderSearchSetup(tab, q, body) {
+    body.innerHTML = `
+      <div class="setup">
+        <h3>Active la recherche Google intégrée (1 minute)</h3>
+        <ol>
+          <li>Va sur <a href="https://programmablesearchengine.google.com/controlpanel/create" target="_blank" rel="noopener">programmablesearchengine.google.com</a> et connecte-toi.</li>
+          <li>Donne un nom (ex. « Navigateur »), choisis <b>Rechercher sur l'ensemble du Web</b>, puis <b>Créer</b>.</li>
+          <li>Copie l'<b>ID du moteur de recherche</b> (il ressemble à <code>a1b2c3d4e5f6g7h8i</code>) et colle-le ici :</li>
+        </ol>
+        <form class="cse-form"><input placeholder="ID du moteur de recherche" spellcheck="false"><button class="btn primary">Enregistrer</button></form>
+        <p class="serp-msg">En attendant :</p>
+        <div class="actions">
+          <button class="btn" data-a="wiki">Chercher sur Wikipédia</button>
+          <button class="btn" data-a="ext">Ouvrir Google dans un nouvel onglet</button>
+        </div>
+      </div>`;
+    body.querySelector(".cse-form").addEventListener("submit", e => {
+      e.preventDefault();
+      const v = body.querySelector(".cse-form input").value.trim().replace(/^.*[?&]cx=/, "").replace(/&.*$/, "");
+      if (!/^[\w:-]{6,}$/.test(v)) return toast("Cet identifiant ne semble pas valide");
+      cseId = v; store.set("nav.cse", v);
+      toast("Recherche Google activée ✓");
+      render(tab, SEARCH + encodeURIComponent(q));
+    });
+    body.addEventListener("click", e => {
+      const a = e.target.closest("[data-a]")?.dataset.a;
+      if (a === "wiki") navigate(tab, "https://fr.wikipedia.org/w/index.php?search=" + encodeURIComponent(q));
+      if (a === "ext") window.open("https://www.google.com/search?q=" + encodeURIComponent(q), "_blank", "noopener");
+    });
+  }
+
   function renderBlocked(tab, url) {
     const el = document.createElement("div");
     el.className = "blocked";
@@ -361,6 +480,7 @@
 
   function updateChrome(tab) {
     const url = tab.history[tab.index];
+    if (url === undefined) return;
     const home = url === "about:home";
     urlInput.value = home ? "" : displayUrl(url);
     $("#btn-back").disabled = tab.index <= 0;
@@ -372,11 +492,12 @@
     tab.tabEl.title = home ? "Nouvel onglet" : url;
     const fav = tab.tabEl.querySelector(".fav");
     if (home) fav.src = document.querySelector("link[rel=icon]").href;
-    else fav.src = favicon(url);
+    else fav.src = favicon(url.startsWith(SEARCH) ? "https://www.google.com" : url);
     if (tab.id === activeId) document.title = title + " – Navigateur";
   }
 
   function siteName(u) {
+    if (u.startsWith(SEARCH)) return decodeURIComponent(u.slice(SEARCH.length)) + " – Recherche";
     try {
       const url = new URL(u);
       if (url.hostname.includes("google.") && url.searchParams.get("q")) return url.searchParams.get("q") + " – Google";
@@ -387,6 +508,7 @@
 
   // Affiche une adresse propre dans la barre (sans igu=1 ni "embed")
   function displayUrl(u) {
+    if (u.startsWith(SEARCH)) return decodeURIComponent(u.slice(SEARCH.length));
     try {
       const url = new URL(u);
       if (url.hostname.includes("google.")) {
@@ -416,13 +538,15 @@
   $("#btn-home").addEventListener("click", () => navigate(current(), "about:home"));
   $("#btn-ext").addEventListener("click", () => {
     const t = current(); const u = t.history[t.index];
-    if (u !== "about:home") window.open(u.replace(/([?&])igu=1&?/, "$1").replace(/[?&]$/, ""), "_blank", "noopener");
+    if (u === "about:home") return;
+    const real = u.startsWith(SEARCH) ? "https://www.google.com/search?q=" + u.slice(SEARCH.length) : u;
+    window.open(real, "_blank", "noopener");
   });
   $("#btn-star").addEventListener("click", () => {
     const t = current(); const u = t.history[t.index];
     if (u === "about:home") return;
     if (shortcuts.some(s => s.url === u)) return toast("Déjà dans tes raccourcis");
-    shortcuts.push({ name: siteName(u).replace(/ – Google$/, ""), url: u });
+    shortcuts.push({ name: siteName(u).replace(/ – (Google|Recherche)$/, ""), url: u });
     store.set("nav.shortcuts", shortcuts);
     toast("Ajouté aux raccourcis ★");
     tabs.forEach(tb => { if (tb.history[tb.index] === "about:home") renderHome(tb); });
