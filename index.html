@@ -99,27 +99,13 @@
   .btn.primary:hover { background: var(--accent-2); }
 
   /* Page de résultats */
-  .serp { height: 100%; overflow: auto; background: #fff; color: #202124; }
-  .serp-bar { position: sticky; top: 0; z-index: 3; display: flex; gap: 8px; padding: 14px 20px; background: #fff;
-    border-bottom: 1px solid #e5e7eb; }
-  .serp-bar input { flex: 1; max-width: 640px; height: 42px; padding: 0 18px; border: 1px solid #dadce0; border-radius: 999px;
-    font-size: 16px; outline: 0; color: #202124; }
-  .serp-bar input:focus { border-color: var(--accent); box-shadow: 0 1px 6px rgba(32,33,36,.2); }
-  .serp-bar button { padding: 0 20px; border-radius: 999px; background: var(--accent); color: #fff; font-weight: 600; }
-  .serp-body { max-width: 760px; padding: 10px 20px 40px; }
-  .serp-msg { color: #5f6368; }
-  .serp .gsc-control-cse { padding: 0 !important; border: 0 !important; background: transparent !important; font-family: inherit !important; }
-  .serp .gsc-result { padding: 10px 0 !important; }
-  .setup { padding: 10px 0; line-height: 1.6; }
-  .setup h3 { margin: 10px 0; }
-  .setup a { color: #1a0dab; }
-  .setup code { background: #f1f3f4; padding: 1px 6px; border-radius: 4px; }
-  .cse-form { display: flex; gap: 8px; margin: 10px 0 24px; }
-  .cse-form input { flex: 1; max-width: 360px; height: 40px; padding: 0 14px; border: 1px solid #dadce0; border-radius: 8px; font-size: 15px; outline: 0; }
-  .cse-form input:focus { border-color: var(--accent); }
-  .setup .actions { display: flex; gap: 10px; flex-wrap: wrap; }
-  .setup .btn { color: #202124; background: #f1f3f4; border-color: #dadce0; }
-  .setup .btn.primary { color: #fff; background: var(--accent); border-color: var(--accent); }
+  .serp { height: 100%; display: flex; flex-direction: column; background: #fff; }
+  .engines { display: flex; align-items: center; gap: 6px; padding: 6px 12px; background: var(--panel-2);
+    border-bottom: 1px solid var(--border); font-size: 13px; color: var(--muted); flex-wrap: wrap; }
+  .engines .chip { padding: 4px 12px; border-radius: 999px; color: var(--text); border: 1px solid var(--border); }
+  .engines .chip:hover { background: var(--border); }
+  .engines .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .serp iframe { flex: 1; width: 100%; border: 0; }
 
   /* Toast */
   #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%) translateY(20px); opacity: 0;
@@ -155,7 +141,7 @@
   </button>
   <form id="urlform" autocomplete="off">
     <svg class="lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-    <input id="url" type="text" spellcheck="false" placeholder="Rechercher sur Google ou saisir une adresse">
+    <input id="url" type="text" spellcheck="false" placeholder="Rechercher ou saisir une adresse">
   </form>
   <button class="icon-btn" id="btn-star" title="Ajouter aux raccourcis">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/></svg>
@@ -181,9 +167,13 @@
     "yahoo.com", "leboncoin.fr", "lemonde.fr", "stackoverflow.com", "snapchat.com", "google."
   ];
 
-  // Identifiant du moteur Google « Programmable Search » (programmablesearchengine.google.com).
-  // Peut aussi être collé directement depuis la page de recherche du site.
-  const CSE_ID_DEFAULT = "";
+  // Moteurs de recherche qui acceptent d'être affichés dans une autre page
+  const ENGINES = {
+    bing: { name: "Bing", url: q => "https://www.bing.com/search?setlang=fr&cc=FR&q=" + encodeURIComponent(q) },
+    images: { name: "Images", url: q => "https://www.bing.com/images/search?setlang=fr&cc=FR&q=" + encodeURIComponent(q) },
+    swisscows: { name: "Swisscows", url: q => "https://swisscows.com/fr/web?query=" + encodeURIComponent(q) },
+    wiki: { name: "Wikipédia", url: q => "https://fr.wikipedia.org/w/index.php?search=" + encodeURIComponent(q) },
+  };
 
   const DEFAULT_SHORTCUTS = [
     { name: "Wikipédia", url: "https://fr.wikipedia.org/" },
@@ -198,7 +188,8 @@
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
   };
   let shortcuts = store.get("nav.shortcuts", DEFAULT_SHORTCUTS).filter(s => !/[?&]igu=1/.test(s.url));
-  let cseId = store.get("nav.cse", CSE_ID_DEFAULT);
+  let engine = store.get("nav.engine", "bing");
+  if (!ENGINES[engine]) engine = "bing";
   const SEARCH = "about:search?q=";
 
   const $ = s => document.querySelector(s);
@@ -334,9 +325,10 @@
     el.innerHTML = `
       <h1>Navi<span>gateur</span></h1>
       <p class="sub">Surfe sur le web sans quitter cette page</p>
-      <form class="search"><input placeholder="Rechercher sur Google ou saisir une adresse" spellcheck="false"><button>Go</button></form>
+      <form class="search"><input placeholder="Rechercher ou saisir une adresse" spellcheck="false"><button>Go</button></form>
       <div class="shortcuts"></div>
-      <p class="tip">Astuce : les liens YouTube sont lus directement dans le lecteur intégré.
+      <p class="tip">La recherche passe par Bing (tu peux choisir Swisscows ou Wikipédia en haut des résultats) :
+      Google refuse de s'afficher dans une autre page en Europe. Les liens YouTube sont lus directement dans le lecteur intégré.
       Certains sites (Facebook, Instagram, GitHub…) interdisent l'affichage dans une autre page :
       ils s'ouvriront alors dans un vrai onglet. Utilise ★ pour ajouter un site à tes raccourcis.</p>`;
     const form = el.querySelector("form"), input = el.querySelector("input");
@@ -364,90 +356,36 @@
     if (tab.id === activeId) setTimeout(() => input.focus(), 0);
   }
 
-  // ---------- Recherche Google intégrée ----------
-  let cseReady = null;
-  function loadCse() {
-    if (cseReady) return cseReady;
-    cseReady = new Promise((resolve, reject) => {
-      window.__gcse = { parsetags: "explicit", callback: resolve };
-      const s = document.createElement("script");
-      s.src = "https://cse.google.com/cse.js?cx=" + encodeURIComponent(cseId);
-      s.async = true;
-      s.onerror = () => { cseReady = null; reject(); };
-      document.head.appendChild(s);
-      setTimeout(() => window.google?.search?.cse?.element ? resolve() : (cseReady = null, reject()), 8000);
-    });
-    return cseReady;
-  }
-
+  // ---------- Recherche ----------
   function renderSearch(tab, q) {
     const el = document.createElement("div");
     el.className = "serp";
-    el.innerHTML = `
-      <form class="serp-bar"><input spellcheck="false" placeholder="Rechercher sur Google"><button>Rechercher</button></form>
-      <div class="serp-body"></div>`;
-    const input = el.querySelector("input"), body = el.querySelector(".serp-body");
-    input.value = q;
-    el.querySelector("form").addEventListener("submit", e => {
-      e.preventDefault();
-      const u = normalize(input.value);
-      if (u) navigate(tab, u);
+    const bar = document.createElement("div");
+    bar.className = "engines";
+    bar.innerHTML = "<span>Chercher avec :</span>";
+    const iframe = document.createElement("iframe");
+    iframe.setAttribute("allow", "autoplay; fullscreen; encrypted-media; picture-in-picture; clipboard-write; geolocation");
+    iframe.setAttribute("allowfullscreen", "");
+    const show = key => {
+      iframe.src = ENGINES[key].url(q);
+      bar.querySelectorAll(".chip[data-e]").forEach(c => c.classList.toggle("on", c.dataset.e === key));
+    };
+    Object.entries(ENGINES).forEach(([key, e]) => {
+      const c = document.createElement("button");
+      c.className = "chip"; c.dataset.e = key; c.textContent = e.name;
+      c.addEventListener("click", () => {
+        if (key !== "images") { engine = key; store.set("nav.engine", key); }
+        show(key);
+      });
+      bar.appendChild(c);
     });
+    const g = document.createElement("button");
+    g.className = "chip"; g.textContent = "Google ↗"; g.title = "Ouvre Google dans un vrai onglet";
+    g.addEventListener("click", () => window.open("https://www.google.com/search?q=" + encodeURIComponent(q), "_blank", "noopener"));
+    bar.appendChild(g);
+    el.append(bar, iframe);
     tab.view.appendChild(el);
-
-    if (!cseId) return renderSearchSetup(tab, q, body);
-
-    const gname = "g" + tab.id + "_" + Date.now();
-    const box = document.createElement("div");
-    box.id = gname;
-    body.appendChild(box);
-    // Les clics sur un résultat s'ouvrent dans l'onglet au lieu de quitter le site
-    box.addEventListener("click", e => {
-      const a = e.target.closest("a[href]");
-      if (!a) return;
-      const href = a.dataset.ctorig || a.href;
-      if (!/^https?:/.test(href)) return;
-      e.preventDefault(); e.stopPropagation();
-      navigate(tab, fixUrl(href));
-    }, true);
-    loadCse().then(() => {
-      const cse = google.search.cse.element;
-      cse.render({ div: gname, tag: "searchresults-only", gname, attributes: { linkTarget: "_self", enableHistory: false } });
-      cse.getElement(gname).execute(q);
-    }).catch(() => {
-      body.innerHTML = `<p class="serp-msg">Impossible de charger la recherche Google. Si tu utilises Brave, baisse le bouclier (icône du lion) pour ce site puis actualise.</p>`;
-    });
-  }
-
-  function renderSearchSetup(tab, q, body) {
-    body.innerHTML = `
-      <div class="setup">
-        <h3>Active la recherche Google intégrée (1 minute)</h3>
-        <ol>
-          <li>Va sur <a href="https://programmablesearchengine.google.com/controlpanel/create" target="_blank" rel="noopener">programmablesearchengine.google.com</a> et connecte-toi.</li>
-          <li>Donne un nom (ex. « Navigateur »), choisis <b>Rechercher sur l'ensemble du Web</b>, puis <b>Créer</b>.</li>
-          <li>Copie l'<b>ID du moteur de recherche</b> (il ressemble à <code>a1b2c3d4e5f6g7h8i</code>) et colle-le ici :</li>
-        </ol>
-        <form class="cse-form"><input placeholder="ID du moteur de recherche" spellcheck="false"><button class="btn primary">Enregistrer</button></form>
-        <p class="serp-msg">En attendant :</p>
-        <div class="actions">
-          <button class="btn" data-a="wiki">Chercher sur Wikipédia</button>
-          <button class="btn" data-a="ext">Ouvrir Google dans un nouvel onglet</button>
-        </div>
-      </div>`;
-    body.querySelector(".cse-form").addEventListener("submit", e => {
-      e.preventDefault();
-      const v = body.querySelector(".cse-form input").value.trim().replace(/^.*[?&]cx=/, "").replace(/&.*$/, "");
-      if (!/^[\w:-]{6,}$/.test(v)) return toast("Cet identifiant ne semble pas valide");
-      cseId = v; store.set("nav.cse", v);
-      toast("Recherche Google activée ✓");
-      render(tab, SEARCH + encodeURIComponent(q));
-    });
-    body.addEventListener("click", e => {
-      const a = e.target.closest("[data-a]")?.dataset.a;
-      if (a === "wiki") navigate(tab, "https://fr.wikipedia.org/w/index.php?search=" + encodeURIComponent(q));
-      if (a === "ext") window.open("https://www.google.com/search?q=" + encodeURIComponent(q), "_blank", "noopener");
-    });
+    show(engine);
   }
 
   function renderBlocked(tab, url) {
@@ -492,7 +430,7 @@
     tab.tabEl.title = home ? "Nouvel onglet" : url;
     const fav = tab.tabEl.querySelector(".fav");
     if (home) fav.src = document.querySelector("link[rel=icon]").href;
-    else fav.src = favicon(url.startsWith(SEARCH) ? "https://www.google.com" : url);
+    else fav.src = favicon(url.startsWith(SEARCH) ? "https://www.bing.com" : url);
     if (tab.id === activeId) document.title = title + " – Navigateur";
   }
 
@@ -539,7 +477,7 @@
   $("#btn-ext").addEventListener("click", () => {
     const t = current(); const u = t.history[t.index];
     if (u === "about:home") return;
-    const real = u.startsWith(SEARCH) ? "https://www.google.com/search?q=" + u.slice(SEARCH.length) : u;
+    const real = u.startsWith(SEARCH) ? ENGINES[engine].url(decodeURIComponent(u.slice(SEARCH.length))) : u;
     window.open(real, "_blank", "noopener");
   });
   $("#btn-star").addEventListener("click", () => {
