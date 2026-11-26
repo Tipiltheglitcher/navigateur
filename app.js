@@ -6,7 +6,7 @@
   // ======================================================================
 
   // Adresse du serveur proxy (Render). Peut aussi être réglée avec le bouton ⚙.
-  const DEFAULT_SERVER = "";
+  const DEFAULT_SERVER = "wss://navigateur-proxy.onrender.com/";
 
   // Sites qui refusent d'être affichés dans une autre page (utilisé seulement sans serveur proxy)
   const BLOCKED = [
