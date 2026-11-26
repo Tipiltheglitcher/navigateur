@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: navigateur-proxy
+    runtime: node
+    plan: free
+    rootDir: server
+    buildCommand: npm install
+    startCommand: node server.js
+    healthCheckPath: /
+    envVars:
+      - key: ALLOWED_ORIGINS
+        value: https://tipiltheglitcher.github.io

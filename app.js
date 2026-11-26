@@ -1,0 +1,576 @@
+(() => {
+  "use strict";
+
+  // ======================================================================
+  // Réglages
+  // ======================================================================
+
+  // Adresse du serveur proxy (Render). Peut aussi être réglée avec le bouton ⚙.
+  const DEFAULT_SERVER = "";
+
+  // Sites qui refusent d'être affichés dans une autre page (utilisé seulement sans serveur proxy)
+  const BLOCKED = [
+    "facebook.com", "instagram.com", "twitter.com", "x.com", "tiktok.com", "reddit.com",
+    "github.com", "linkedin.com", "amazon.", "netflix.com", "discord.com", "chatgpt.com",
+    "openai.com", "claude.ai", "twitch.tv", "pinterest.", "spotify.com", "whatsapp.com",
+    "microsoft.com", "live.com", "outlook.com", "apple.com", "bing.com", "duckduckgo.com",
+    "yahoo.com", "leboncoin.fr", "lemonde.fr", "stackoverflow.com", "snapchat.com", "google."
+  ];
+
+  // Moteurs de recherche. "frame: true" = accepte l'affichage intégré même sans proxy.
+  const ENGINES = {
+    bing: { name: "Bing", frame: true, url: q => "https://www.bing.com/search?setlang=fr&cc=FR&q=" + encodeURIComponent(q) },
+    google: { name: "Google", frame: false, url: q => "https://www.google.com/search?hl=fr&q=" + encodeURIComponent(q) },
+    duckduckgo: { name: "DuckDuckGo", frame: false, url: q => "https://duckduckgo.com/?kl=fr-fr&q=" + encodeURIComponent(q) },
+    images: { name: "Images", frame: true, url: q => "https://www.bing.com/images/search?setlang=fr&cc=FR&q=" + encodeURIComponent(q) },
+    swisscows: { name: "Swisscows", frame: true, url: q => "https://swisscows.com/fr/web?query=" + encodeURIComponent(q) },
+    wiki: { name: "Wikipédia", frame: true, url: q => "https://fr.wikipedia.org/w/index.php?search=" + encodeURIComponent(q) },
+  };
+
+  const DEFAULT_SHORTCUTS = [
+    { name: "Wikipédia", url: "https://fr.wikipedia.org/" },
+    { name: "Wiktionnaire", url: "https://fr.wiktionary.org/" },
+    { name: "OpenStreetMap", url: "https://www.openstreetmap.org/export/embed.html?bbox=-5.5,41.2,9.8,51.2&layer=mapnik" },
+    { name: "Internet Archive", url: "https://archive.org/" },
+    { name: "Wikimedia Commons", url: "https://commons.wikimedia.org/" },
+  ];
+
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+    del(k) { try { localStorage.removeItem(k); } catch {} }
+  };
+  let shortcuts = store.get("nav.shortcuts", DEFAULT_SHORTCUTS).filter(s => !/[?&]igu=1/.test(s.url));
+  let engine = store.get("nav.engine", "bing");
+  if (!ENGINES[engine]) engine = "bing";
+  let serverUrl = store.get("nav.server", DEFAULT_SERVER);
+  const SEARCH = "about:search?q=";
+  const BASE = location.pathname.replace(/[^/]*$/, "");
+
+  const $ = s => document.querySelector(s);
+  const tabsEl = $("#tabs"), viewsEl = $("#views"), urlInput = $("#url");
+  let tabs = [], activeId = null, nextId = 1;
+
+  // ======================================================================
+  // Proxy (Ultraviolet + serveur Wisp)
+  // ======================================================================
+  const proxy = { on: false, prefix: "", encode: null, decode: null };
+
+  function toWss(u) {
+    u = (u || "").trim();
+    if (!u) return "";
+    if (!/^[a-z]+:\/\//i.test(u)) u = "https://" + u;
+    const url = new URL(u);
+    url.protocol = url.protocol === "http:" || url.protocol === "ws:" ? "ws:" : "wss:";
+    if (!url.pathname.endsWith("/")) url.pathname += "/";
+    return url.toString();
+  }
+  const toHttp = w => w.replace(/^ws/, "http");
+
+  function loadScript(src) {
+    return new Promise((res, rej) => {
+      const s = document.createElement("script");
+      s.src = src; s.onload = res; s.onerror = () => rej(new Error("Chargement impossible : " + src));
+      document.head.appendChild(s);
+    });
+  }
+
+  async function initProxy() {
+    if (!serverUrl) return false;
+    if (!("serviceWorker" in navigator)) { toast("Ton navigateur ne gère pas le mode proxy"); return false; }
+    try {
+      const wss = toWss(serverUrl);
+      // Réveille le serveur Render s'il dort (offre gratuite)
+      fetch(toHttp(wss), { mode: "no-cors", cache: "no-store" }).catch(() => {});
+      if (!window.Ultraviolet) await loadScript(BASE + "uv/uv.bundle.js");
+      if (!window.__uv$config) await loadScript(BASE + "uv/uv.config.js");
+      if (!window.BareMux) await loadScript(BASE + "baremux/index.js");
+      await navigator.serviceWorker.register(BASE + "sw.js", { scope: BASE });
+      await navigator.serviceWorker.ready;
+      const conn = new BareMux.BareMuxConnection(BASE + "baremux/worker.js");
+      await conn.setTransport(BASE + "epoxy/index.mjs", [{ wisp: wss }]);
+      proxy.prefix = location.origin + __uv$config.prefix;
+      proxy.encode = __uv$config.encodeUrl;
+      proxy.decode = __uv$config.decodeUrl;
+      proxy.on = true;
+      return true;
+    } catch (e) {
+      console.error(e);
+      toast("Le mode proxy n'a pas pu démarrer");
+      return false;
+    }
+  }
+
+  const proxied = u => proxy.prefix + proxy.encode(u);
+
+  // Retrouve la vraie adresse à partir d'une adresse passée par le proxy
+  function realUrl(u, base) {
+    if (!u) return null;
+    try {
+      const abs = new URL(u, base || undefined).href;
+      if (proxy.on && abs.startsWith(proxy.prefix)) return proxy.decode(abs.slice(proxy.prefix.length));
+      if (abs.startsWith(location.origin + BASE) && base) return new URL(abs.slice(location.origin.length), base).href;
+      return abs;
+    } catch { return null; }
+  }
+
+  function updateStatus() {
+    const dot = $("#status");
+    dot.className = proxy.on ? "on" : serverUrl ? "err" : "";
+    dot.title = proxy.on ? "Mode proxy actif : tout reste dans le navigateur"
+      : serverUrl ? "Serveur proxy injoignable" : "Mode simple (sans serveur proxy)";
+  }
+
+  // ======================================================================
+  // Utilitaires
+  // ======================================================================
+  function toast(msg) {
+    const t = $("#toast"); t.textContent = msg; t.classList.add("show");
+    clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("show"), 2600);
+  }
+  const host = u => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } };
+  const favicon = u => `https://www.google.com/s2/favicons?sz=64&domain=${encodeURIComponent(host(u))}`;
+
+  // Transforme ce que tape l'utilisateur en adresse
+  function normalize(input) {
+    let s = input.trim();
+    if (!s) return null;
+    if (/^https?:\/\//i.test(s)) return fixUrl(s);
+    const looksLikeUrl = !/\s/.test(s) && (/^[\w-]+(\.[\w-]+)+(:\d+)?(\/.*)?$/.test(s) || /^localhost(:\d+)?/.test(s));
+    if (looksLikeUrl) return fixUrl("https://" + s);
+    if (proxy.on) return ENGINES[engine].url(s);
+    return SEARCH + encodeURIComponent(s);
+  }
+
+  function fixUrl(u) {
+    try {
+      const url = new URL(u);
+      const h = url.hostname.replace(/^www\./, "");
+      // Sans proxy, Google refuse l'affichage intégré : on passe par notre page de recherche
+      if (!proxy.on && /^google\.[a-z.]+$/.test(h)) {
+        const q = url.searchParams.get("q");
+        if (q) return SEARCH + encodeURIComponent(q);
+        if (url.pathname === "/" || url.pathname === "/webhp") return "about:home";
+      }
+      // Sans proxy, YouTube passe par le lecteur intégrable
+      if (!proxy.on) {
+        if (h === "youtube.com" || h === "m.youtube.com") {
+          const v = url.searchParams.get("v");
+          if (v) return `https://www.youtube.com/embed/${encodeURIComponent(v)}?autoplay=1`;
+          const m = url.pathname.match(/^\/shorts\/([\w-]+)/);
+          if (m) return `https://www.youtube.com/embed/${m[1]}?autoplay=1`;
+        }
+        if (h === "youtu.be") return `https://www.youtube.com/embed/${url.pathname.slice(1)}?autoplay=1`;
+      }
+      return url.toString();
+    } catch { return u; }
+  }
+
+  function isBlocked(u) {
+    if (proxy.on) return false;
+    const h = host(u);
+    if (!h) return false;
+    if (/^youtube\.com$/.test(h) && !/\/embed\//.test(u)) return true;
+    return BLOCKED.some(b => b.endsWith(".") ? h.includes(b) : (h === b || h.endsWith("." + b)));
+  }
+
+  // ======================================================================
+  // Onglets
+  // ======================================================================
+  function createTab(url, { background = false } = {}) {
+    const id = nextId++;
+    const tabEl = document.createElement("div");
+    tabEl.className = "tab";
+    tabEl.innerHTML = `<img class="fav" alt=""><span class="title"></span><button class="close" title="Fermer">×</button>`;
+    tabEl.addEventListener("click", e => { if (!e.target.closest(".close")) activate(id); });
+    tabEl.addEventListener("auxclick", e => { if (e.button === 1) closeTab(id); });
+    tabEl.querySelector(".close").addEventListener("click", () => closeTab(id));
+    tabsEl.appendChild(tabEl);
+
+    const view = document.createElement("div");
+    view.className = "view";
+    viewsEl.appendChild(view);
+
+    const tab = { id, tabEl, view, history: [], index: -1, title: "", frame: null };
+    tabs.push(tab);
+    if (!background || activeId === null) activate(id);
+    navigate(tab, url || "about:home");
+    return tab;
+  }
+
+  function activate(id) {
+    activeId = id;
+    tabs.forEach(t => {
+      t.tabEl.classList.toggle("active", t.id === id);
+      t.view.classList.toggle("active", t.id === id);
+    });
+    const t = current();
+    if (t) { t.tabEl.scrollIntoView({ block: "nearest", inline: "nearest" }); updateChrome(t); }
+  }
+
+  function closeTab(id) {
+    const i = tabs.findIndex(t => t.id === id);
+    if (i < 0) return;
+    const [t] = tabs.splice(i, 1);
+    t.tabEl.remove(); t.view.remove();
+    if (!tabs.length) { createTab(); return; }
+    if (activeId === id) activate(tabs[Math.min(i, tabs.length - 1)].id);
+  }
+
+  const current = () => tabs.find(t => t.id === activeId);
+
+  // ======================================================================
+  // Navigation
+  // ======================================================================
+  function navigate(tab, url, { push = true } = {}) {
+    if (push) {
+      tab.history = tab.history.slice(0, tab.index + 1);
+      tab.history.push(url);
+      tab.index = tab.history.length - 1;
+    }
+    tab.title = "";
+    render(tab, url);
+    if (tab.id === activeId) updateChrome(tab);
+  }
+
+  function makeFrame() {
+    const iframe = document.createElement("iframe");
+    iframe.setAttribute("allow", "autoplay; fullscreen; encrypted-media; picture-in-picture; clipboard-write; geolocation; microphone; camera");
+    iframe.setAttribute("allowfullscreen", "");
+    return iframe;
+  }
+
+  function render(tab, url) {
+    tab.view.innerHTML = "";
+    tab.frame = null;
+    if (url === "about:home") return renderHome(tab);
+    if (url.startsWith(SEARCH)) {
+      const q = decodeURIComponent(url.slice(SEARCH.length));
+      if (proxy.on) { url = ENGINES[engine].url(q); tab.history[tab.index] = url; }
+      else return renderSearch(tab, q);
+    }
+    if (isBlocked(url)) return renderBlocked(tab, url);
+
+    const bar = document.createElement("div");
+    bar.className = "loading-bar";
+    const iframe = makeFrame();
+    tab.view.append(bar, iframe);
+    requestAnimationFrame(() => bar.style.width = "70%");
+    iframe.addEventListener("load", () => {
+      bar.style.width = "100%";
+      setTimeout(() => bar.style.opacity = 0, 300);
+      if (proxy.on) hookFrame(tab, iframe);
+    });
+    if (proxy.on) {
+      tab.frame = iframe;
+      tab.pending = true; // la première adresse chargée remplace l'entrée (redirections)
+      iframe.src = proxied(url);
+    } else {
+      iframe.setAttribute("referrerpolicy", "no-referrer-when-downgrade");
+      iframe.src = url;
+    }
+  }
+
+  // Garde la page dans le navigateur : liens « nouvel onglet », window.open, liens qui veulent sortir
+  function hookFrame(tab, iframe) {
+    let w, doc;
+    try { w = iframe.contentWindow; doc = w.document; void w.location.href; } catch { return; }
+    syncFrame(tab);
+    if (w.__navHooked) return;
+    w.__navHooked = true;
+    const pageUrl = () => realUrl(w.location.href);
+
+    try {
+      w.open = function (u) {
+        const real = realUrl(u || "about:blank", pageUrl());
+        if (real && /^https?:/.test(real)) createTab(real);
+        return null;
+      };
+    } catch {}
+
+    doc.addEventListener("click", e => {
+      const a = e.target.closest && e.target.closest("a[href]");
+      if (!a || e.defaultPrevented) return;
+      const target = (a.getAttribute("target") || "").toLowerCase();
+      const raw = a.getAttribute("href") || "";
+      if (/^(javascript:|#)/i.test(raw)) return;
+      const real = realUrl(a.href, pageUrl());
+      if (!real || !/^https?:/.test(real)) return;
+      const newTab = target === "_blank" || target === "_new" || e.ctrlKey || e.metaKey || e.button === 1;
+      if (newTab) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        createTab(real, { background: e.ctrlKey || e.metaKey });
+      } else if (target === "_top" || target === "_parent") {
+        e.preventDefault(); e.stopImmediatePropagation();
+        w.location.href = proxied(real);
+      }
+    }, true);
+    doc.addEventListener("auxclick", e => {
+      const a = e.button === 1 && e.target.closest && e.target.closest("a[href]");
+      if (!a) return;
+      const real = realUrl(a.href, pageUrl());
+      if (real && /^https?:/.test(real)) { e.preventDefault(); createTab(real, { background: true }); }
+    }, true);
+    doc.addEventListener("submit", e => {
+      const f = e.target;
+      const t = (f.getAttribute("target") || "").toLowerCase();
+      if (t === "_blank" || t === "_top" || t === "_parent") f.setAttribute("target", "_self");
+    }, true);
+  }
+
+  // Met à jour l'adresse, le titre et l'historique quand on navigue à l'intérieur d'une page
+  function syncFrame(tab) {
+    if (!tab.frame) return;
+    let href, title;
+    try { href = tab.frame.contentWindow.location.href; title = tab.frame.contentDocument.title; } catch { return; }
+    const real = realUrl(href);
+    if (!real || !/^https?:/.test(real)) return;
+    let changed = false;
+    if (tab.pending) {
+      tab.pending = false;
+      if (real !== tab.history[tab.index]) { tab.history[tab.index] = real; changed = true; }
+    } else if (real !== tab.history[tab.index]) {
+      tab.history = tab.history.slice(0, tab.index + 1);
+      tab.history.push(real);
+      tab.index = tab.history.length - 1;
+      changed = true;
+    }
+    if (title && title !== tab.title) { tab.title = title; changed = true; }
+    if (changed) updateChrome(tab);
+  }
+  setInterval(() => tabs.forEach(t => { if (t.frame) { syncFrame(t); hookFrame(t, t.frame); } }), 800);
+
+  function renderHome(tab) {
+    const el = document.createElement("div");
+    el.className = "home";
+    el.innerHTML = `
+      <h1>Navi<span>gateur</span></h1>
+      <p class="sub">Surfe sur le web sans quitter cette page</p>
+      <form class="search"><input placeholder="Rechercher ou saisir une adresse" spellcheck="false"><button>Go</button></form>
+      <div class="shortcuts"></div>
+      <p class="tip"></p>`;
+    el.querySelector(".tip").textContent = proxy.on
+      ? `Mode proxy actif : tous les sites restent dans le navigateur. Recherche avec ${ENGINES[engine].name} (modifiable avec ⚙). Utilise ★ pour ajouter un site à tes raccourcis.`
+      : "Mode simple : certains sites (Google, YouTube, Instagram…) refusent de s'afficher ici et s'ouvriront dans un vrai onglet. Branche un serveur proxy avec ⚙ pour que tout reste dans le navigateur.";
+    const form = el.querySelector("form"), input = el.querySelector("input");
+    form.addEventListener("submit", e => {
+      e.preventDefault();
+      const u = normalize(input.value);
+      if (u) navigate(tab, u);
+    });
+    const grid = el.querySelector(".shortcuts");
+    shortcuts.forEach((s, i) => {
+      const b = document.createElement("button");
+      b.className = "shortcut";
+      b.innerHTML = `<span class="ic"><img alt=""></span><span></span><span class="rm" title="Retirer">✕</span>`;
+      b.querySelector("img").src = favicon(s.url);
+      b.children[1].textContent = s.name;
+      b.addEventListener("click", e => {
+        if (e.target.closest(".rm")) {
+          shortcuts.splice(i, 1); store.set("nav.shortcuts", shortcuts); renderHome(tab); return;
+        }
+        navigate(tab, fixUrl(s.url));
+      });
+      grid.appendChild(b);
+    });
+    tab.view.innerHTML = "";
+    tab.view.appendChild(el);
+    if (tab.id === activeId) setTimeout(() => input.focus(), 0);
+  }
+
+  // Page de recherche du mode simple (moteurs qui acceptent l'affichage intégré)
+  function renderSearch(tab, q) {
+    const el = document.createElement("div");
+    el.className = "serp";
+    const bar = document.createElement("div");
+    bar.className = "engines";
+    bar.innerHTML = "<span>Chercher avec :</span>";
+    const iframe = makeFrame();
+    const frameEngine = ENGINES[engine].frame ? engine : "bing";
+    const show = key => {
+      iframe.src = ENGINES[key].url(q);
+      bar.querySelectorAll(".chip[data-e]").forEach(c => c.classList.toggle("on", c.dataset.e === key));
+    };
+    Object.entries(ENGINES).filter(([, e]) => e.frame).forEach(([key, e]) => {
+      const c = document.createElement("button");
+      c.className = "chip"; c.dataset.e = key; c.textContent = e.name;
+      c.addEventListener("click", () => {
+        if (key !== "images") { engine = key; store.set("nav.engine", key); }
+        show(key);
+      });
+      bar.appendChild(c);
+    });
+    const g = document.createElement("button");
+    g.className = "chip"; g.textContent = "Google ↗"; g.title = "Ouvre Google dans un vrai onglet";
+    g.addEventListener("click", () => window.open("https://www.google.com/search?q=" + encodeURIComponent(q), "_blank", "noopener"));
+    bar.appendChild(g);
+    el.append(bar, iframe);
+    tab.view.appendChild(el);
+    show(frameEngine);
+  }
+
+  function renderBlocked(tab, url) {
+    const el = document.createElement("div");
+    el.className = "blocked";
+    el.innerHTML = `
+      <div class="big">🔒</div>
+      <h2></h2>
+      <p>Ce site interdit d'être affiché à l'intérieur d'une autre page.
+      Branche un serveur proxy avec ⚙ pour qu'il s'ouvre ici, ou ouvre-le dans un vrai onglet.</p>
+      <div class="actions">
+        <button class="btn primary" data-a="open">Ouvrir dans un nouvel onglet</button>
+        <button class="btn" data-a="settings">Brancher un serveur proxy</button>
+        <button class="btn" data-a="home">Retour à l'accueil</button>
+      </div>`;
+    el.querySelector("h2").textContent = host(url) + " ne peut pas s'afficher ici";
+    el.addEventListener("click", e => {
+      const a = e.target.closest("[data-a]")?.dataset.a;
+      if (a === "open") window.open(url, "_blank", "noopener");
+      if (a === "home") navigate(tab, "about:home");
+      if (a === "settings") openSettings();
+    });
+    tab.view.appendChild(el);
+  }
+
+  function updateChrome(tab) {
+    const url = tab.history[tab.index];
+    if (url === undefined) return;
+    const home = url === "about:home";
+    if (tab.id === activeId && document.activeElement !== urlInput) urlInput.value = home ? "" : displayUrl(url);
+    const title = home ? "Nouvel onglet" : (tab.title || siteName(url));
+    tab.tabEl.querySelector(".title").textContent = title;
+    tab.tabEl.title = home ? "Nouvel onglet" : title + "\n" + url;
+    const fav = tab.tabEl.querySelector(".fav");
+    const favSrc = home ? document.querySelector("link[rel=icon]").href
+      : favicon(url.startsWith(SEARCH) ? "https://www.bing.com" : url);
+    if (fav.getAttribute("src") !== favSrc) fav.src = favSrc;
+    if (tab.id !== activeId) return;
+    $("#btn-back").disabled = tab.index <= 0;
+    $("#btn-fwd").disabled = tab.index >= tab.history.length - 1;
+    $("#btn-ext").disabled = home;
+    $("#btn-star").disabled = home;
+    document.title = title + " – Navigateur";
+  }
+
+  function siteName(u) {
+    if (u.startsWith(SEARCH)) return decodeURIComponent(u.slice(SEARCH.length)) + " – Recherche";
+    try {
+      const url = new URL(u);
+      if (url.pathname.startsWith("/embed/") && url.hostname.includes("youtube")) return "YouTube";
+      return host(u);
+    } catch { return u; }
+  }
+
+  function displayUrl(u) {
+    if (u.startsWith(SEARCH)) return decodeURIComponent(u.slice(SEARCH.length));
+    return u;
+  }
+
+  // ======================================================================
+  // Réglages (⚙)
+  // ======================================================================
+  function openSettings() {
+    const m = $("#settings");
+    m.querySelector("#srv").value = serverUrl ? toHttp(toWss(serverUrl)).replace(/\/$/, "") : "";
+    const sel = m.querySelector("#eng");
+    sel.innerHTML = "";
+    Object.entries(ENGINES).filter(([k]) => k !== "images").forEach(([k, e]) => {
+      const o = document.createElement("option"); o.value = k; o.textContent = e.name + (e.frame ? "" : " (mode proxy uniquement)");
+      if (k === engine) o.selected = true;
+      sel.appendChild(o);
+    });
+    m.querySelector("#srv-state").textContent = proxy.on ? "✅ Connecté : tout reste dans le navigateur."
+      : serverUrl ? "⚠️ Serveur enregistré mais le mode proxy n'a pas démarré." : "Aucun serveur : mode simple.";
+    m.hidden = false;
+  }
+
+  async function testServer(u) {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 60000);
+    try {
+      const r = await fetch(toHttp(toWss(u)), { signal: ctl.signal, cache: "no-store" });
+      return r.ok;
+    } catch { return false; } finally { clearTimeout(t); }
+  }
+
+  $("#settings").addEventListener("click", e => { if (e.target.id === "settings" || e.target.dataset.close !== undefined) $("#settings").hidden = true; });
+  $("#eng").addEventListener("change", e => { engine = e.target.value; store.set("nav.engine", engine); });
+  $("#srv-save").addEventListener("click", async () => {
+    const v = $("#srv").value.trim();
+    const state = $("#srv-state");
+    if (!v) { store.del("nav.server"); location.reload(); return; }
+    let wss;
+    try { wss = toWss(v); } catch { state.textContent = "❌ Adresse invalide."; return; }
+    state.textContent = "⏳ Connexion au serveur… (jusqu'à 1 minute s'il était en veille)";
+    const ok = await testServer(wss);
+    if (!ok) { state.textContent = "❌ Le serveur ne répond pas. Vérifie l'adresse et qu'il est bien « Live » sur Render."; return; }
+    store.set("nav.server", wss);
+    state.textContent = "✅ Serveur trouvé ! Redémarrage…";
+    setTimeout(() => location.reload(), 600);
+  });
+  $("#srv-off").addEventListener("click", () => { store.set("nav.server", ""); location.reload(); });
+
+  // ======================================================================
+  // Contrôles
+  // ======================================================================
+  $("#urlform").addEventListener("submit", e => {
+    e.preventDefault();
+    const u = normalize(urlInput.value);
+    if (u) { navigate(current(), u); urlInput.blur(); }
+  });
+  urlInput.addEventListener("focus", () => urlInput.select());
+
+  $("#btn-back").addEventListener("click", () => {
+    const t = current(); if (t.index > 0) { t.index--; navigate(t, t.history[t.index], { push: false }); }
+  });
+  $("#btn-fwd").addEventListener("click", () => {
+    const t = current(); if (t.index < t.history.length - 1) { t.index++; navigate(t, t.history[t.index], { push: false }); }
+  });
+  $("#btn-reload").addEventListener("click", () => {
+    const t = current();
+    if (t.frame) { try { t.frame.contentWindow.location.reload(); return; } catch {} }
+    render(t, t.history[t.index]);
+  });
+  $("#btn-home").addEventListener("click", () => navigate(current(), "about:home"));
+  $("#btn-ext").addEventListener("click", () => {
+    const t = current(); const u = t.history[t.index];
+    if (u === "about:home") return;
+    const real = u.startsWith(SEARCH) ? ENGINES[engine].url(decodeURIComponent(u.slice(SEARCH.length))) : u;
+    window.open(real, "_blank", "noopener");
+  });
+  $("#btn-star").addEventListener("click", () => {
+    const t = current(); const u = t.history[t.index];
+    if (u === "about:home") return;
+    if (shortcuts.some(s => s.url === u)) return toast("Déjà dans tes raccourcis");
+    shortcuts.push({ name: (t.title || siteName(u)).replace(/ – (Google|Recherche)$/, "").slice(0, 40), url: u });
+    store.set("nav.shortcuts", shortcuts);
+    toast("Ajouté aux raccourcis ★");
+    tabs.forEach(tb => { if (tb.history[tb.index] === "about:home") renderHome(tb); });
+  });
+  $("#btn-settings").addEventListener("click", openSettings);
+  $("#newtab").addEventListener("click", () => createTab());
+
+  document.addEventListener("keydown", e => {
+    if (e.altKey && e.key.toLowerCase() === "t") { e.preventDefault(); createTab(); }
+    if (e.altKey && e.key.toLowerCase() === "w") { e.preventDefault(); closeTab(activeId); }
+    if (e.altKey && e.key === "ArrowLeft") { e.preventDefault(); $("#btn-back").click(); }
+    if (e.altKey && e.key === "ArrowRight") { e.preventDefault(); $("#btn-fwd").click(); }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "l") { e.preventDefault(); urlInput.focus(); }
+    if (e.key === "Escape") $("#settings").hidden = true;
+  });
+
+  // ======================================================================
+  // Démarrage
+  // ======================================================================
+  (async () => {
+    // ?server=xxx.onrender.com permet de brancher le serveur en un clic
+    const params = new URLSearchParams(location.search);
+    if (params.get("server")) {
+      try { serverUrl = toWss(params.get("server")); store.set("nav.server", serverUrl); } catch {}
+    }
+    await initProxy();
+    updateStatus();
+    const start = params.get("url") || params.get("q");
+    createTab(start ? normalize(start) : undefined);
+  })();
+})();

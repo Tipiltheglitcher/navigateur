@@ -107,6 +107,26 @@
   .engines .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
   .serp iframe { flex: 1; width: 100%; border: 0; }
 
+  /* Réglages */
+  #btn-settings { position: relative; }
+  #status { position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: #5a6070; }
+  #status.on { background: #3ddc84; box-shadow: 0 0 6px #3ddc84; }
+  #status.err { background: #ffb020; }
+  #settings { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: grid; place-items: center; z-index: 20; padding: 16px; }
+  #settings[hidden] { display: none; }
+  .panel { width: min(520px, 100%); background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px; }
+  .panel-head { display: flex; justify-content: space-between; align-items: center; }
+  .panel h3 { margin: 0; }
+  .panel label { display: block; font-weight: 600; margin-top: 16px; }
+  .panel .hint { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 6px 0; }
+  .panel code { background: var(--bg); padding: 1px 5px; border-radius: 4px; }
+  .panel .row { display: flex; gap: 8px; }
+  .panel input, .panel select { flex: 1; width: 100%; height: 38px; background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 0 12px; font: inherit; outline: 0; margin-top: 6px; }
+  .panel input:focus, .panel select:focus { border-color: var(--accent); }
+  .panel .row .btn { margin-top: 6px; }
+  .panel-foot { margin-top: 20px; display: flex; justify-content: flex-end; }
+
   /* Toast */
   #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%) translateY(20px); opacity: 0;
     background: var(--panel-2); border: 1px solid var(--border); padding: 10px 16px; border-radius: 999px;
@@ -146,6 +166,10 @@
   <button class="icon-btn" id="btn-star" title="Ajouter aux raccourcis">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/></svg>
   </button>
+  <button class="icon-btn" id="btn-settings" title="Réglages">
+    <span id="status"></span>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+  </button>
   <button class="icon-btn" id="btn-ext" title="Ouvrir dans un vrai onglet">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3h7v7M21 3l-9 9M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/></svg>
   </button>
@@ -154,357 +178,20 @@
 <div id="views"></div>
 <div id="toast"></div>
 
-<script>
-(() => {
-  "use strict";
+<div id="settings" hidden>
+  <div class="panel" role="dialog" aria-label="Réglages">
+    <div class="panel-head"><h3>Réglages</h3><button class="icon-btn" data-close title="Fermer">✕</button></div>
+    <label for="srv">Serveur proxy</label>
+    <p class="hint">Adresse de ton serveur Render, par exemple <code>https://navigateur-proxy.onrender.com</code>.
+    Avec un serveur, tous les sites restent dans le navigateur. Laisse vide pour le mode simple.</p>
+    <div class="row"><input id="srv" spellcheck="false" placeholder="https://….onrender.com"><button class="btn primary" id="srv-save">Enregistrer</button></div>
+    <p id="srv-state" class="hint"></p>
+    <label for="eng">Moteur de recherche</label>
+    <select id="eng"></select>
+    <div class="panel-foot"><button class="btn" id="srv-off">Repasser en mode simple</button></div>
+  </div>
+</div>
 
-  // Sites qui refusent d'être affichés dans une autre page (en-têtes X-Frame-Options / CSP)
-  const BLOCKED = [
-    "facebook.com", "instagram.com", "twitter.com", "x.com", "tiktok.com", "reddit.com",
-    "github.com", "linkedin.com", "amazon.", "netflix.com", "discord.com", "chatgpt.com",
-    "openai.com", "claude.ai", "twitch.tv", "pinterest.", "spotify.com", "whatsapp.com",
-    "microsoft.com", "live.com", "outlook.com", "apple.com", "bing.com", "duckduckgo.com",
-    "yahoo.com", "leboncoin.fr", "lemonde.fr", "stackoverflow.com", "snapchat.com", "google."
-  ];
-
-  // Moteurs de recherche qui acceptent d'être affichés dans une autre page
-  const ENGINES = {
-    bing: { name: "Bing", url: q => "https://www.bing.com/search?setlang=fr&cc=FR&q=" + encodeURIComponent(q) },
-    images: { name: "Images", url: q => "https://www.bing.com/images/search?setlang=fr&cc=FR&q=" + encodeURIComponent(q) },
-    swisscows: { name: "Swisscows", url: q => "https://swisscows.com/fr/web?query=" + encodeURIComponent(q) },
-    wiki: { name: "Wikipédia", url: q => "https://fr.wikipedia.org/w/index.php?search=" + encodeURIComponent(q) },
-  };
-
-  const DEFAULT_SHORTCUTS = [
-    { name: "Wikipédia", url: "https://fr.wikipedia.org/" },
-    { name: "Wiktionnaire", url: "https://fr.wiktionary.org/" },
-    { name: "OpenStreetMap", url: "https://www.openstreetmap.org/export/embed.html?bbox=-5.5,41.2,9.8,51.2&layer=mapnik" },
-    { name: "Internet Archive", url: "https://archive.org/" },
-    { name: "Wikimedia Commons", url: "https://commons.wikimedia.org/" },
-  ];
-
-  const store = {
-    get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
-    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
-  };
-  let shortcuts = store.get("nav.shortcuts", DEFAULT_SHORTCUTS).filter(s => !/[?&]igu=1/.test(s.url));
-  let engine = store.get("nav.engine", "bing");
-  if (!ENGINES[engine]) engine = "bing";
-  const SEARCH = "about:search?q=";
-
-  const $ = s => document.querySelector(s);
-  const tabsEl = $("#tabs"), viewsEl = $("#views"), urlInput = $("#url");
-  let tabs = [], activeId = null, nextId = 1;
-
-  // ---------- Utilitaires ----------
-  function toast(msg) {
-    const t = $("#toast"); t.textContent = msg; t.classList.add("show");
-    clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("show"), 2200);
-  }
-  const host = u => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } };
-  const favicon = u => `https://www.google.com/s2/favicons?sz=64&domain=${encodeURIComponent(host(u))}`;
-
-  // Transforme ce que tape l'utilisateur en adresse
-  function normalize(input) {
-    let s = input.trim();
-    if (!s) return null;
-    if (/^https?:\/\//i.test(s)) return fixUrl(s);
-    const looksLikeUrl = !/\s/.test(s) && (/^[\w-]+(\.[\w-]+)+(:\d+)?(\/.*)?$/.test(s) || /^localhost(:\d+)?/.test(s));
-    if (looksLikeUrl) return fixUrl("https://" + s);
-    return SEARCH + encodeURIComponent(s);
-  }
-
-  // Rend certains sites compatibles avec l'affichage intégré
-  function fixUrl(u) {
-    try {
-      const url = new URL(u);
-      const h = url.hostname.replace(/^www\./, "");
-      // Google : on affiche nos propres résultats (google.com refuse d'être intégré en Europe)
-      if (/^google\.[a-z.]+$/.test(h)) {
-        const q = url.searchParams.get("q");
-        if (q) return SEARCH + encodeURIComponent(q);
-        if (url.pathname === "/" || url.pathname === "/webhp") return "about:home";
-      }
-      // YouTube : on passe par le lecteur intégrable
-      if (h === "youtube.com" || h === "m.youtube.com") {
-        const v = url.searchParams.get("v");
-        if (v) return `https://www.youtube.com/embed/${encodeURIComponent(v)}?autoplay=1`;
-        const m = url.pathname.match(/^\/shorts\/([\w-]+)/);
-        if (m) return `https://www.youtube.com/embed/${m[1]}?autoplay=1`;
-      }
-      if (h === "youtu.be") return `https://www.youtube.com/embed/${url.pathname.slice(1)}?autoplay=1`;
-      return url.toString();
-    } catch { return u; }
-  }
-
-  function isBlocked(u) {
-    const h = host(u);
-    if (!h) return false;
-    if (/^youtube\.com$/.test(h) && !/\/embed\//.test(u)) return true;
-    return BLOCKED.some(b => b.endsWith(".") ? h.includes(b) : (h === b || h.endsWith("." + b)));
-  }
-
-  // ---------- Onglets ----------
-  function createTab(url) {
-    const id = nextId++;
-    const tabEl = document.createElement("div");
-    tabEl.className = "tab";
-    tabEl.innerHTML = `<img class="fav" alt=""><span class="title"></span><button class="close" title="Fermer">×</button>`;
-    tabEl.addEventListener("click", e => { if (!e.target.closest(".close")) activate(id); });
-    tabEl.addEventListener("auxclick", e => { if (e.button === 1) closeTab(id); });
-    tabEl.querySelector(".close").addEventListener("click", () => closeTab(id));
-    tabsEl.appendChild(tabEl);
-
-    const view = document.createElement("div");
-    view.className = "view";
-    viewsEl.appendChild(view);
-
-    const tab = { id, tabEl, view, history: [], index: -1 };
-    tabs.push(tab);
-    activate(id);
-    navigate(tab, url || "about:home");
-    return tab;
-  }
-
-  function activate(id) {
-    activeId = id;
-    tabs.forEach(t => {
-      t.tabEl.classList.toggle("active", t.id === id);
-      t.view.classList.toggle("active", t.id === id);
-    });
-    const t = current();
-    if (t) { t.tabEl.scrollIntoView({ block: "nearest", inline: "nearest" }); updateChrome(t); }
-  }
-
-  function closeTab(id) {
-    const i = tabs.findIndex(t => t.id === id);
-    if (i < 0) return;
-    const [t] = tabs.splice(i, 1);
-    t.tabEl.remove(); t.view.remove();
-    if (!tabs.length) { createTab(); return; }
-    if (activeId === id) activate(tabs[Math.min(i, tabs.length - 1)].id);
-  }
-
-  const current = () => tabs.find(t => t.id === activeId);
-
-  // ---------- Navigation ----------
-  function navigate(tab, url, { push = true } = {}) {
-    if (push) {
-      tab.history = tab.history.slice(0, tab.index + 1);
-      tab.history.push(url);
-      tab.index = tab.history.length - 1;
-    }
-    render(tab, url);
-    if (tab.id === activeId) updateChrome(tab);
-  }
-
-  function render(tab, url) {
-    tab.view.innerHTML = "";
-    if (url === "about:home") return renderHome(tab);
-    if (url.startsWith(SEARCH)) return renderSearch(tab, decodeURIComponent(url.slice(SEARCH.length)));
-    if (isBlocked(url)) return renderBlocked(tab, url);
-
-    const bar = document.createElement("div");
-    bar.className = "loading-bar";
-    const iframe = document.createElement("iframe");
-    iframe.setAttribute("allow", "autoplay; fullscreen; encrypted-media; picture-in-picture; clipboard-write; geolocation");
-    iframe.setAttribute("allowfullscreen", "");
-    iframe.setAttribute("referrerpolicy", "no-referrer-when-downgrade");
-    iframe.src = url;
-    tab.view.append(bar, iframe);
-    requestAnimationFrame(() => bar.style.width = "70%");
-    iframe.addEventListener("load", () => {
-      bar.style.width = "100%";
-      setTimeout(() => bar.style.opacity = 0, 300);
-    });
-  }
-
-  function renderHome(tab) {
-    const el = document.createElement("div");
-    el.className = "home";
-    el.innerHTML = `
-      <h1>Navi<span>gateur</span></h1>
-      <p class="sub">Surfe sur le web sans quitter cette page</p>
-      <form class="search"><input placeholder="Rechercher ou saisir une adresse" spellcheck="false"><button>Go</button></form>
-      <div class="shortcuts"></div>
-      <p class="tip">La recherche passe par Bing (tu peux choisir Swisscows ou Wikipédia en haut des résultats) :
-      Google refuse de s'afficher dans une autre page en Europe. Les liens YouTube sont lus directement dans le lecteur intégré.
-      Certains sites (Facebook, Instagram, GitHub…) interdisent l'affichage dans une autre page :
-      ils s'ouvriront alors dans un vrai onglet. Utilise ★ pour ajouter un site à tes raccourcis.</p>`;
-    const form = el.querySelector("form"), input = el.querySelector("input");
-    form.addEventListener("submit", e => {
-      e.preventDefault();
-      const u = normalize(input.value);
-      if (u) navigate(tab, u);
-    });
-    const grid = el.querySelector(".shortcuts");
-    shortcuts.forEach((s, i) => {
-      const b = document.createElement("button");
-      b.className = "shortcut";
-      b.innerHTML = `<span class="ic"><img alt="" src="${favicon(s.url)}"></span><span></span><span class="rm" title="Retirer">✕</span>`;
-      b.children[1].textContent = s.name;
-      b.addEventListener("click", e => {
-        if (e.target.closest(".rm")) {
-          shortcuts.splice(i, 1); store.set("nav.shortcuts", shortcuts); renderHome(tab); return;
-        }
-        navigate(tab, s.url);
-      });
-      grid.appendChild(b);
-    });
-    tab.view.innerHTML = "";
-    tab.view.appendChild(el);
-    if (tab.id === activeId) setTimeout(() => input.focus(), 0);
-  }
-
-  // ---------- Recherche ----------
-  function renderSearch(tab, q) {
-    const el = document.createElement("div");
-    el.className = "serp";
-    const bar = document.createElement("div");
-    bar.className = "engines";
-    bar.innerHTML = "<span>Chercher avec :</span>";
-    const iframe = document.createElement("iframe");
-    iframe.setAttribute("allow", "autoplay; fullscreen; encrypted-media; picture-in-picture; clipboard-write; geolocation");
-    iframe.setAttribute("allowfullscreen", "");
-    const show = key => {
-      iframe.src = ENGINES[key].url(q);
-      bar.querySelectorAll(".chip[data-e]").forEach(c => c.classList.toggle("on", c.dataset.e === key));
-    };
-    Object.entries(ENGINES).forEach(([key, e]) => {
-      const c = document.createElement("button");
-      c.className = "chip"; c.dataset.e = key; c.textContent = e.name;
-      c.addEventListener("click", () => {
-        if (key !== "images") { engine = key; store.set("nav.engine", key); }
-        show(key);
-      });
-      bar.appendChild(c);
-    });
-    const g = document.createElement("button");
-    g.className = "chip"; g.textContent = "Google ↗"; g.title = "Ouvre Google dans un vrai onglet";
-    g.addEventListener("click", () => window.open("https://www.google.com/search?q=" + encodeURIComponent(q), "_blank", "noopener"));
-    bar.appendChild(g);
-    el.append(bar, iframe);
-    tab.view.appendChild(el);
-    show(engine);
-  }
-
-  function renderBlocked(tab, url) {
-    const el = document.createElement("div");
-    el.className = "blocked";
-    el.innerHTML = `
-      <div class="big">🔒</div>
-      <h2></h2>
-      <p>Ce site interdit d'être affiché à l'intérieur d'une autre page, c'est une protection qu'il impose lui-même.
-      Tu peux l'ouvrir dans un vrai onglet de ton navigateur.</p>
-      <div class="actions">
-        <button class="btn primary" data-a="open">Ouvrir dans un nouvel onglet</button>
-        <button class="btn" data-a="try">Essayer quand même</button>
-        <button class="btn" data-a="home">Retour à l'accueil</button>
-      </div>`;
-    el.querySelector("h2").textContent = host(url) + " ne peut pas s'afficher ici";
-    el.addEventListener("click", e => {
-      const a = e.target.closest("[data-a]")?.dataset.a;
-      if (a === "open") window.open(url, "_blank", "noopener");
-      if (a === "home") navigate(tab, "about:home");
-      if (a === "try") {
-        tab.view.innerHTML = "";
-        const iframe = document.createElement("iframe");
-        iframe.src = url;
-        tab.view.appendChild(iframe);
-      }
-    });
-    tab.view.appendChild(el);
-  }
-
-  function updateChrome(tab) {
-    const url = tab.history[tab.index];
-    if (url === undefined) return;
-    const home = url === "about:home";
-    urlInput.value = home ? "" : displayUrl(url);
-    $("#btn-back").disabled = tab.index <= 0;
-    $("#btn-fwd").disabled = tab.index >= tab.history.length - 1;
-    $("#btn-ext").disabled = home;
-    $("#btn-star").disabled = home;
-    const title = home ? "Nouvel onglet" : siteName(url);
-    tab.tabEl.querySelector(".title").textContent = title;
-    tab.tabEl.title = home ? "Nouvel onglet" : url;
-    const fav = tab.tabEl.querySelector(".fav");
-    if (home) fav.src = document.querySelector("link[rel=icon]").href;
-    else fav.src = favicon(url.startsWith(SEARCH) ? "https://www.bing.com" : url);
-    if (tab.id === activeId) document.title = title + " – Navigateur";
-  }
-
-  function siteName(u) {
-    if (u.startsWith(SEARCH)) return decodeURIComponent(u.slice(SEARCH.length)) + " – Recherche";
-    try {
-      const url = new URL(u);
-      if (url.hostname.includes("google.") && url.searchParams.get("q")) return url.searchParams.get("q") + " – Google";
-      if (url.pathname.startsWith("/embed/") && url.hostname.includes("youtube")) return "YouTube";
-      return host(u);
-    } catch { return u; }
-  }
-
-  // Affiche une adresse propre dans la barre (sans igu=1 ni "embed")
-  function displayUrl(u) {
-    if (u.startsWith(SEARCH)) return decodeURIComponent(u.slice(SEARCH.length));
-    try {
-      const url = new URL(u);
-      if (url.hostname.includes("google.")) {
-        const q = url.searchParams.get("q");
-        if (q) return q;
-        url.searchParams.delete("igu");
-      }
-      return url.toString();
-    } catch { return u; }
-  }
-
-  // ---------- Contrôles ----------
-  $("#urlform").addEventListener("submit", e => {
-    e.preventDefault();
-    const u = normalize(urlInput.value);
-    if (u) { navigate(current(), u); urlInput.blur(); }
-  });
-  urlInput.addEventListener("focus", () => urlInput.select());
-
-  $("#btn-back").addEventListener("click", () => {
-    const t = current(); if (t.index > 0) { t.index--; navigate(t, t.history[t.index], { push: false }); }
-  });
-  $("#btn-fwd").addEventListener("click", () => {
-    const t = current(); if (t.index < t.history.length - 1) { t.index++; navigate(t, t.history[t.index], { push: false }); }
-  });
-  $("#btn-reload").addEventListener("click", () => { const t = current(); render(t, t.history[t.index]); });
-  $("#btn-home").addEventListener("click", () => navigate(current(), "about:home"));
-  $("#btn-ext").addEventListener("click", () => {
-    const t = current(); const u = t.history[t.index];
-    if (u === "about:home") return;
-    const real = u.startsWith(SEARCH) ? ENGINES[engine].url(decodeURIComponent(u.slice(SEARCH.length))) : u;
-    window.open(real, "_blank", "noopener");
-  });
-  $("#btn-star").addEventListener("click", () => {
-    const t = current(); const u = t.history[t.index];
-    if (u === "about:home") return;
-    if (shortcuts.some(s => s.url === u)) return toast("Déjà dans tes raccourcis");
-    shortcuts.push({ name: siteName(u).replace(/ – (Google|Recherche)$/, ""), url: u });
-    store.set("nav.shortcuts", shortcuts);
-    toast("Ajouté aux raccourcis ★");
-    tabs.forEach(tb => { if (tb.history[tb.index] === "about:home") renderHome(tb); });
-  });
-  $("#newtab").addEventListener("click", () => createTab());
-
-  // Raccourcis clavier
-  document.addEventListener("keydown", e => {
-    if (e.altKey && e.key.toLowerCase() === "t") { e.preventDefault(); createTab(); }
-    if (e.altKey && e.key.toLowerCase() === "w") { e.preventDefault(); closeTab(activeId); }
-    if (e.altKey && e.key === "ArrowLeft") { e.preventDefault(); $("#btn-back").click(); }
-    if (e.altKey && e.key === "ArrowRight") { e.preventDefault(); $("#btn-fwd").click(); }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "l") { e.preventDefault(); urlInput.focus(); }
-  });
-
-  // Ouvre une adresse passée dans le lien : ?url=wikipedia.org ou ?q=chats
-  const params = new URLSearchParams(location.search);
-  const start = params.get("url") || params.get("q");
-  createTab(start ? normalize(start) : undefined);
-})();
-</script>
+<script src="app.js"></script>
 </body>
 </html>
