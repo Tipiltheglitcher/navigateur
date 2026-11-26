@@ -54,7 +54,7 @@
   // ======================================================================
   // Proxy (Ultraviolet + serveur Wisp)
   // ======================================================================
-  const proxy = { on: false, prefix: "", encode: null, decode: null };
+  const proxy = { on: false, prefix: "", encode: null, decode: null, client: null };
 
   function toWss(u) {
     u = (u || "").trim();
@@ -89,6 +89,7 @@
       await navigator.serviceWorker.ready;
       const conn = new BareMux.BareMuxConnection(BASE + "baremux/worker.js");
       await conn.setTransport(BASE + "epoxy/index.mjs", [{ wisp: wss }]);
+      proxy.client = new BareMux.BareClient(BASE + "baremux/worker.js");
       proxy.prefix = location.origin + __uv$config.prefix;
       proxy.encode = __uv$config.encodeUrl;
       proxy.decode = __uv$config.decodeUrl;
@@ -138,7 +139,7 @@
     if (/^https?:\/\//i.test(s)) return fixUrl(s);
     const looksLikeUrl = !/\s/.test(s) && (/^[\w-]+(\.[\w-]+)+(:\d+)?(\/.*)?$/.test(s) || /^localhost(:\d+)?/.test(s));
     if (looksLikeUrl) return fixUrl("https://" + s);
-    if (proxy.on) return ENGINES[engine].url(s);
+    if (proxy.on && engine !== "bing") return ENGINES[engine].url(s);
     return SEARCH + encodeURIComponent(s);
   }
 
@@ -246,8 +247,8 @@
     if (url === "about:home") return renderHome(tab);
     if (url.startsWith(SEARCH)) {
       const q = decodeURIComponent(url.slice(SEARCH.length));
-      if (proxy.on) { url = ENGINES[engine].url(q); tab.history[tab.index] = url; }
-      else return renderSearch(tab, q);
+      if (proxy.on) return renderProxySearch(tab, q);
+      return renderSearch(tab, q);
     }
     if (isBlocked(url)) return renderBlocked(tab, url);
 
@@ -378,6 +379,91 @@
     if (tab.id === activeId) setTimeout(() => input.focus(), 0);
   }
 
+  // Résultats de recherche en mode proxy : on récupère les résultats Bing (format RSS) via le serveur
+  // et on les affiche nous-mêmes. Chaque résultat s'ouvre dans le navigateur.
+  async function fetchResults(q, first) {
+    const url = "https://www.bing.com/search?format=rss&setlang=fr&cc=FR&mkt=fr-FR&count=15&q=" + encodeURIComponent(q) + (first > 1 ? "&first=" + first : "");
+    const r = await proxy.client.fetch(url, { headers: { "Accept-Language": "fr-FR,fr;q=0.9" } });
+    const xml = new DOMParser().parseFromString(await r.text(), "text/xml");
+    return [...xml.querySelectorAll("item")].map(it => ({
+      title: it.querySelector("title")?.textContent || "",
+      link: it.querySelector("link")?.textContent || "",
+      desc: it.querySelector("description")?.textContent || "",
+    })).filter(x => /^https?:/.test(x.link));
+  }
+
+  function renderProxySearch(tab, q) {
+    const el = document.createElement("div");
+    el.className = "results";
+    el.innerHTML = `
+      <form class="serp-bar"><input spellcheck="false"><button>Rechercher</button></form>
+      <div class="res-links"></div>
+      <div class="res-list"></div>
+      <div class="res-more"></div>`;
+    const input = el.querySelector("input");
+    input.value = q;
+    el.querySelector("form").addEventListener("submit", e => {
+      e.preventDefault();
+      const u = normalize(input.value);
+      if (u) navigate(tab, u);
+    });
+    const links = el.querySelector(".res-links");
+    [["Images", ENGINES.images.url(q)], ["Wikipédia", ENGINES.wiki.url(q)], ["Page Bing", ENGINES.bing.url(q)],
+     ["Google", ENGINES.google.url(q)], ["DuckDuckGo", ENGINES.duckduckgo.url(q)]].forEach(([name, u]) => {
+      const b = document.createElement("button");
+      b.className = "chip"; b.textContent = name;
+      b.addEventListener("click", () => navigate(tab, u));
+      links.appendChild(b);
+    });
+    const list = el.querySelector(".res-list"), more = el.querySelector(".res-more");
+    const seen = new Set();
+    let first = 1, tries = 0;
+
+    const load = async () => {
+      more.innerHTML = `<p class="res-msg">Recherche en cours…${tries ? " (le serveur se réveille, ça peut prendre jusqu'à une minute)" : ""}</p>`;
+      let items;
+      try { items = await fetchResults(q, first); }
+      catch (e) {
+        console.error(e);
+        if (tries++ < 3) { setTimeout(load, 4000); return; }
+        more.innerHTML = `<p class="res-msg">Impossible d'obtenir les résultats. Le serveur est peut-être en veille : réessaie dans un instant.</p>`;
+        const retry = document.createElement("button"); retry.className = "btn"; retry.textContent = "Réessayer";
+        retry.addEventListener("click", () => { tries = 0; load(); });
+        more.appendChild(retry);
+        return;
+      }
+      items = items.filter(it => !seen.has(it.link));
+      items.forEach(it => {
+        seen.add(it.link);
+        const r = document.createElement("div");
+        r.className = "res";
+        r.innerHTML = `<div class="res-site"><img alt=""><span></span></div><a class="res-title"></a><p></p>`;
+        r.querySelector("img").src = favicon(it.link);
+        r.querySelector(".res-site span").textContent = it.link.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+        const a = r.querySelector("a");
+        a.textContent = it.title || it.link; a.href = it.link;
+        a.addEventListener("click", e => {
+          e.preventDefault();
+          if (e.ctrlKey || e.metaKey) createTab(it.link, { background: true });
+          else navigate(tab, it.link);
+        });
+        a.addEventListener("auxclick", e => { if (e.button === 1) { e.preventDefault(); createTab(it.link, { background: true }); } });
+        r.querySelector("p").textContent = it.desc;
+        list.appendChild(r);
+      });
+      more.innerHTML = "";
+      if (!list.children.length) {
+        more.innerHTML = `<p class="res-msg">Aucun résultat. Essaie les boutons au-dessus (Page Bing, Google…).</p>`;
+      } else if (items.length) {
+        const b = document.createElement("button"); b.className = "btn"; b.textContent = "Plus de résultats";
+        b.addEventListener("click", () => { first += 15; tries = 0; load(); });
+        more.appendChild(b);
+      }
+    };
+    tab.view.appendChild(el);
+    load();
+  }
+
   // Page de recherche du mode simple (moteurs qui acceptent l'affichage intégré)
   function renderSearch(tab, q) {
     const el = document.createElement("div");
@@ -475,7 +561,8 @@
     const sel = m.querySelector("#eng");
     sel.innerHTML = "";
     Object.entries(ENGINES).filter(([k]) => k !== "images").forEach(([k, e]) => {
-      const o = document.createElement("option"); o.value = k; o.textContent = e.name + (e.frame ? "" : " (mode proxy uniquement)");
+      const o = document.createElement("option"); o.value = k;
+      o.textContent = e.name + (k === "bing" ? " (recommandé)" : e.frame ? "" : " (mode proxy uniquement)");
       if (k === engine) o.selected = true;
       sel.appendChild(o);
     });
