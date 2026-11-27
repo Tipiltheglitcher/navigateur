@@ -45,7 +45,7 @@
   if (!ENGINES[engine]) engine = "bing";
   let serverUrl = store.get("nav.server", DEFAULT_SERVER);
   const SEARCH = "about:search?q=";
-  const SW_VERSION = "7";
+  const SW_VERSION = "8";
   const BASE = location.pathname.replace(/[^/]*$/, "");
 
   const $ = s => document.querySelector(s);
@@ -78,7 +78,17 @@
 
   // Enveloppe le transport : si la connexion au serveur se coupe (veille, redémarrage, réseau),
   // on recrée la connexion et on relance la requête une fois.
-  const isLinkError = e => /MuxTaskEnded|Multiplexor|Wisp\(|websocket|ws closed|WebSocket/i.test(String(e && (e.message || e)));
+  const errText = e => String(e && (e.message || e));
+  // La connexion avec le serveur proxy lui-même est perdue (veille, redémarrage, réseau coupé)
+  const isLinkError = e => /MuxTaskEnded|MuxMessageFailedTo|Multiplexor task ended|WsImplSocketClosed|WsImplError|websocket closed|WispTransportClosed|Wisp transport already closed|WebSocketConnectFailed/i.test(errText(e));
+  // Erreur définitive (adresse inexistante, site bloqué…) : inutile de réessayer
+  const isDefinitiveError = e => /ServerStreamUnreachable|ServerStreamBlockedAddress|ServerStreamInvalidInfo|ServerStreamConnectionRefused|InvalidDnsName|InvalidUrl|NoUrlHost|NoUrlPort/i.test(errText(e));
+  // Le site distant a fermé la connexion sans traiter la requête (HTTP/2 GoAway, connexion refusée…) :
+  // on peut la renvoyer sans risque, même pour un envoi de formulaire.
+  const isNotProcessedError = e => /GoAway|REFUSED_STREAM|Error\(Connect|tls handshake|ChannelClosed/i.test(errText(e));
+  // Coupure pendant l'échange : on ne renvoie que les requêtes sans effet (GET, HEAD, OPTIONS).
+  const isTransientError = e => isNotProcessedError(e) || /IncompleteMessage|connection closed|connection reset|ConnectionReset|broken pipe|UnexpectedEof|SendRequest/i.test(errText(e));
+  const SAFE_METHODS = ["GET", "HEAD", "OPTIONS"];
   class ResilientTransport {
     constructor(make) { this.make = make; this.inner = make(); this.ready = false; this.resetting = null; }
     async init() { await this.inner.init(); this.ready = true; }
@@ -99,13 +109,21 @@
       if (body != null && typeof body !== "string" && !(body instanceof ArrayBuffer) && !ArrayBuffer.isView(body)) {
         body = await new Response(body).arrayBuffer();
       }
-      const inner = this.inner;
-      try {
-        return await inner.request(remote, method, body, headers, signal);
-      } catch (e) {
-        if (!isLinkError(e) || signal?.aborted) throw e;
-        await this.reset(inner);
-        return await this.inner.request(remote, method, body, headers, signal);
+      const safe = SAFE_METHODS.includes(String(method).toUpperCase());
+      for (let attempt = 0; ; attempt++) {
+        const inner = this.inner;
+        try {
+          return await inner.request(remote, method, body, headers, signal);
+        } catch (e) {
+          if (signal?.aborted || attempt >= 2 || isDefinitiveError(e)) throw e;
+          if (isLinkError(e)) { await this.reset(inner); continue; }
+          if (isNotProcessedError(e) || (safe && isTransientError(e))) {
+            console.warn("Nouvel essai après une coupure :", String(remote).slice(0, 100), errText(e).slice(0, 120));
+            await new Promise(r => setTimeout(r, attempt ? 700 : 150));
+            continue;
+          }
+          throw e;
+        }
       }
     }
     connect(...args) {
@@ -159,6 +177,7 @@
       proxy.transport = transport;
       proxy.root = location.origin + controller.prefix;
       proxy.on = true;
+      window.navigateurDebug = proxy;
       return true;
     } catch (e) {
       console.error(e);
@@ -194,12 +213,49 @@
     } catch { return u; }
   }
 
+  const esc = t => String(t).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  // Page d'erreur affichée dans l'onglet quand un site n'a pas pu être chargé
+  function errorPage(url, detail) {
+    let why = "Le site n'a pas répondu correctement à travers le proxy.";
+    if (/ServerStreamUnreachable|ServerStreamInvalidInfo|InvalidDnsName|WispCloseReason\(Unexpected\)|Unexpectedly closed|ENOTFOUND/i.test(detail))
+      why = "Ce site est injoignable : l'adresse n'existe pas ou le site est en panne. Vérifie qu'il n'y a pas de faute de frappe.";
+    else if (/ServerStreamBlockedAddress/i.test(detail)) why = "Ton serveur proxy refuse cette adresse (seuls les sites web normaux sont autorisés).";
+    else if (/ServerStreamConnectionRefused/i.test(detail)) why = "Le site a refusé la connexion.";
+    else if (/TimedOut|timed out/i.test(detail)) why = "Le site met trop de temps à répondre. Réessaie dans un instant.";
+    else if (/Throttled/i.test(detail)) why = "Trop de connexions en même temps. Réessaie dans quelques secondes.";
+    else if (isLinkError(detail)) why = "La connexion avec ton serveur proxy s'est coupée (il était peut-être en veille). Réessaie dans quelques secondes.";
+    else if (/GoAway|connection closed|reset|IncompleteMessage|UnexpectedEof|tls/i.test(detail)) why = "Le site a coupé la connexion. Réessaie : ça marche souvent au deuxième essai.";
+    else if (/PROTOCOL_ERROR/i.test(detail)) why = "Le site a refusé la connexion venant du proxy.";
+    return `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>Page indisponible</title>
+<style>body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#0f1115;color:#e8eaf0;display:flex;justify-content:center;padding:12vh 20px}
+.box{max-width:560px;text-align:center}.big{font-size:52px}h1{font-size:22px;margin:10px 0}p{color:#8b93a7;line-height:1.5}
+.u{color:#6c8cff;word-break:break-all}button{font:inherit;border:1px solid #2a2f3a;background:#1f232c;color:#e8eaf0;padding:10px 18px;border-radius:999px;cursor:pointer;margin:6px;font-weight:600}
+button.p{background:#6c8cff;border-color:#6c8cff;color:#fff}details{margin-top:24px;text-align:left;color:#8b93a7;font-size:12px}pre{white-space:pre-wrap;word-break:break-all;background:#171a21;padding:10px;border-radius:8px}</style></head>
+<body><div class="box"><div class="big">😕</div><h1>Impossible de charger cette page</h1><p class="u">${esc(url)}</p><p>${esc(why)}</p>
+<button class="p" onclick="location.reload()">Réessayer</button><button onclick="parent.__navOpenReal&&parent.__navOpenReal(${esc(JSON.stringify(url))})">Ouvrir dans un vrai onglet</button>
+<details><summary>Détails techniques</summary><pre>${esc(detail)}</pre></details></div></body></html>`;
+  }
+  window.__navOpenReal = u => { if (/^https?:/.test(u)) window.open(u, "_blank", "noopener"); };
+
   // Charge une adresse dans le cadre proxy d'un onglet
   function proxyGo(tab, url) {
     if (!tab.sj) {
       const iframe = makeFrame();
       tab.sj = proxy.controller.createFrame(iframe);
       tab.frame = iframe;
+      try {
+        $scramjet.Tap.tap(tab.sj.hooks.error.request, (ctx, props) => {
+          const d = ctx.rawrequest.destination;
+          if (d !== "document" && d !== "iframe") return;
+          props.setResponse = {
+            body: errorPage(realUrl(ctx.rawrequest.rawUrl) || "", errText(ctx.error)),
+            headers: [["content-type", "text/html; charset=utf-8"]],
+            status: 502,
+            statusText: "Bad Gateway",
+          };
+        });
+      } catch (e) { console.warn("Page d'erreur personnalisée indisponible", e); }
     }
     tab.sj.go(url);
   }
@@ -426,17 +482,18 @@
     try { href = tab.frame.contentWindow.location.href; title = tab.frame.contentDocument.title; } catch { return; }
     const real = realUrl(href);
     if (!real || !/^https?:/.test(real)) return;
-    let changed = false;
+    let changed = false, urlChanged = false;
     if (tab.pending) {
       tab.pending = false;
-      if (real !== tab.history[tab.index]) { tab.history[tab.index] = real; changed = true; }
+      if (real !== tab.history[tab.index]) { tab.history[tab.index] = real; urlChanged = true; }
     } else if (real !== tab.history[tab.index]) {
       tab.history = tab.history.slice(0, tab.index + 1);
       tab.history.push(real);
       tab.index = tab.history.length - 1;
-      changed = true;
+      urlChanged = true;
     }
-    if (title && title !== tab.title) { tab.title = title; changed = true; }
+    if (urlChanged) { tab.title = title || ""; changed = true; }
+    else if (title && title !== tab.title) { tab.title = title; changed = true; }
     if (changed) updateChrome(tab);
   }
   setInterval(() => tabs.forEach(t => { if (t.frame && t.frame.isConnected) { syncFrame(t); hookFrame(t, t.frame); } }), 800);
@@ -482,7 +539,8 @@
   // Résultats de recherche en mode proxy : on récupère les résultats Bing (format RSS) via le serveur
   // et on les affiche nous-mêmes. Chaque résultat s'ouvre dans le navigateur.
   async function fetchResults(q, first) {
-    const url = "https://www.bing.com/search?format=rss&setlang=fr&cc=FR&mkt=fr-FR&count=15&q=" + encodeURIComponent(q) + (first > 1 ? "&first=" + first : "");
+    // Attention : les paramètres cc= et mkt= font renvoyer des résultats sans rapport par Bing
+    const url = "https://www.bing.com/search?format=rss&setlang=fr&count=15&q=" + encodeURIComponent(q) + (first > 1 ? "&first=" + first : "");
     const r = await proxy.transport.request(new URL(url), "GET", null,
       [["Accept-Language", "fr-FR,fr;q=0.9"], ["Accept", "application/rss+xml,text/xml;q=0.9,*/*;q=0.8"]], undefined);
     const text = await new Response(r.body).text();
