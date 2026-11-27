@@ -45,7 +45,7 @@
   if (!ENGINES[engine]) engine = "bing";
   let serverUrl = store.get("nav.server", DEFAULT_SERVER);
   const SEARCH = "about:search?q=";
-  const SW_VERSION = "6";
+  const SW_VERSION = "7";
   const BASE = location.pathname.replace(/[^/]*$/, "");
 
   const $ = s => document.querySelector(s);
@@ -55,7 +55,7 @@
   // ======================================================================
   // Proxy (Scramjet + serveur Wisp)
   // ======================================================================
-  const proxy = { on: false, controller: null, transport: null, root: "" };
+  const proxy = { on: false, controller: null, transport: null, root: "", error: "", step: "" };
 
   function toWss(u) {
     u = (u || "").trim();
@@ -123,17 +123,20 @@
       const wss = toWss(serverUrl);
       // Réveille le serveur Render s'il dort (offre gratuite)
       fetch(toHttp(wss), { mode: "no-cors", cache: "no-store" }).catch(() => {});
+      proxy.step = "chargement du moteur";
       if (!window.$scramjet) await loadScript(BASE + "scramjet/scramjet.js?v=" + SW_VERSION);
       if (!window.$scramjetController) await loadScript(BASE + "controller/controller.api.js?v=" + SW_VERSION);
+      proxy.step = "installation du service worker";
       // Installe le service worker (remplace l'ancien moteur s'il y en avait un) et attend qu'il soit actif
       const swUrl = new URL(BASE + "sw.js?v=" + SW_VERSION, location.href).href;
       const reg = await navigator.serviceWorker.register(swUrl, { scope: BASE });
       const t0 = Date.now();
       while (!(reg.active && reg.active.scriptURL === swUrl)) {
-        if (Date.now() - t0 > 15000) throw new Error("Le service worker ne s'active pas");
+        if (Date.now() - t0 > 30000) throw new Error("Le service worker ne s'active pas (" + (reg.installing ? "installation" : reg.waiting ? "en attente" : "inconnu") + ")");
         await new Promise(r => setTimeout(r, 100));
       }
       const sw = reg.active;
+      proxy.step = "préparation de la connexion";
       const { default: EpoxyTransport } = await import(BASE + "epoxy/index.mjs?v=" + SW_VERSION);
       const transport = new ResilientTransport(() => new EpoxyTransport({ wisp: wss }));
       await transport.init();
@@ -147,9 +150,10 @@
           wasmPath: BASE + "scramjet/scramjet.wasm?v=" + SW_VERSION,
         },
       });
+      proxy.step = "démarrage du moteur";
       await Promise.race([
         controller.wait(),
-        new Promise((_, rej) => setTimeout(() => rej(new Error("Le moteur proxy ne répond pas")), 15000)),
+        new Promise((_, rej) => setTimeout(() => rej(new Error("Le moteur proxy ne répond pas")), 30000)),
       ]);
       proxy.controller = controller;
       proxy.transport = transport;
@@ -158,6 +162,7 @@
       return true;
     } catch (e) {
       console.error(e);
+      proxy.error = `${proxy.step} : ${e && (e.message || e)}`;
       toast("Le mode proxy n'a pas pu démarrer");
       return false;
     }
@@ -664,7 +669,9 @@
       sel.appendChild(o);
     });
     m.querySelector("#srv-state").textContent = proxy.on ? "✅ Connecté : tout reste dans le navigateur."
-      : serverUrl ? "⚠️ Serveur enregistré mais le mode proxy n'a pas démarré." : "Aucun serveur : mode simple.";
+      : serverUrl ? "⚠️ Serveur enregistré mais le mode proxy n'a pas démarré." + (proxy.error ? "\nDétail : " + proxy.error : "")
+      : "Aucun serveur : mode simple.";
+    $("#srv-restart").hidden = proxy.on || !serverUrl;
     m.hidden = false;
   }
 
@@ -691,6 +698,14 @@
     store.set("nav.server", wss);
     state.textContent = "✅ Serveur trouvé ! Redémarrage…";
     setTimeout(() => location.reload(), 600);
+  });
+  $("#srv-restart").addEventListener("click", async () => {
+    const state = $("#srv-state");
+    state.textContent = "⏳ Redémarrage du mode proxy…";
+    try {
+      for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
+    } catch {}
+    location.reload();
   });
   $("#srv-off").addEventListener("click", () => { store.set("nav.server", ""); location.reload(); });
 
