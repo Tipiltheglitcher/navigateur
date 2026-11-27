@@ -45,6 +45,7 @@
   if (!ENGINES[engine]) engine = "bing";
   let serverUrl = store.get("nav.server", DEFAULT_SERVER);
   const SEARCH = "about:search?q=";
+  const SW_VERSION = "5";
   const BASE = location.pathname.replace(/[^/]*$/, "");
 
   const $ = s => document.querySelector(s);
@@ -52,9 +53,9 @@
   let tabs = [], activeId = null, nextId = 1;
 
   // ======================================================================
-  // Proxy (Ultraviolet + serveur Wisp)
+  // Proxy (Scramjet + serveur Wisp)
   // ======================================================================
-  const proxy = { on: false, prefix: "", encode: null, decode: null, client: null };
+  const proxy = { on: false, controller: null, transport: null, root: "" };
 
   function toWss(u) {
     u = (u || "").trim();
@@ -82,17 +83,37 @@
       const wss = toWss(serverUrl);
       // Réveille le serveur Render s'il dort (offre gratuite)
       fetch(toHttp(wss), { mode: "no-cors", cache: "no-store" }).catch(() => {});
-      if (!window.Ultraviolet) await loadScript(BASE + "uv/uv.bundle.js");
-      if (!window.__uv$config) await loadScript(BASE + "uv/uv.config.js");
-      if (!window.BareMux) await loadScript(BASE + "baremux/index.js");
-      await navigator.serviceWorker.register(BASE + "sw.js", { scope: BASE });
-      await navigator.serviceWorker.ready;
-      const conn = new BareMux.BareMuxConnection(BASE + "baremux/worker.js");
-      await conn.setTransport(BASE + "epoxy/index.mjs", [{ wisp: wss }]);
-      proxy.client = new BareMux.BareClient(BASE + "baremux/worker.js");
-      proxy.prefix = location.origin + __uv$config.prefix;
-      proxy.encode = __uv$config.encodeUrl;
-      proxy.decode = __uv$config.decodeUrl;
+      if (!window.$scramjet) await loadScript(BASE + "scramjet/scramjet.js?v=" + SW_VERSION);
+      if (!window.$scramjetController) await loadScript(BASE + "controller/controller.api.js?v=" + SW_VERSION);
+      // Installe le service worker (remplace l'ancien moteur s'il y en avait un) et attend qu'il soit actif
+      const swUrl = new URL(BASE + "sw.js?v=" + SW_VERSION, location.href).href;
+      const reg = await navigator.serviceWorker.register(swUrl, { scope: BASE });
+      const t0 = Date.now();
+      while (!(reg.active && reg.active.scriptURL === swUrl)) {
+        if (Date.now() - t0 > 15000) throw new Error("Le service worker ne s'active pas");
+        await new Promise(r => setTimeout(r, 100));
+      }
+      const sw = reg.active;
+      const { default: EpoxyTransport } = await import(BASE + "epoxy/index.mjs?v=" + SW_VERSION);
+      const transport = new EpoxyTransport({ wisp: wss });
+      await transport.init();
+      const controller = new $scramjetController.Controller({
+        serviceworker: sw,
+        transport,
+        config: {
+          prefix: BASE + "~/sj/",
+          scramjetPath: BASE + "scramjet/scramjet.js?v=" + SW_VERSION,
+          injectPath: BASE + "controller/controller.inject.js?v=" + SW_VERSION,
+          wasmPath: BASE + "scramjet/scramjet.wasm?v=" + SW_VERSION,
+        },
+      });
+      await Promise.race([
+        controller.wait(),
+        new Promise((_, rej) => setTimeout(() => rej(new Error("Le moteur proxy ne répond pas")), 15000)),
+      ]);
+      proxy.controller = controller;
+      proxy.transport = transport;
+      proxy.root = location.origin + controller.prefix;
       proxy.on = true;
       return true;
     } catch (e) {
@@ -102,17 +123,40 @@
     }
   }
 
-  const proxied = u => proxy.prefix + proxy.encode(u);
-
   // Retrouve la vraie adresse à partir d'une adresse passée par le proxy
+  // (forme : <origine>/navigateur/~/sj/<id contrôleur>/<id cadre>/<adresse encodée>)
   function realUrl(u, base) {
     if (!u) return null;
     try {
       const abs = new URL(u, base || undefined).href;
-      if (proxy.on && abs.startsWith(proxy.prefix)) return proxy.decode(abs.slice(proxy.prefix.length));
+      if (proxy.on && abs.startsWith(proxy.root)) {
+        const rest = abs.slice(proxy.root.length).replace(/^[^/]*\//, "");
+        return cleanUrl(decodeURIComponent(rest));
+      }
       if (abs.startsWith(location.origin + BASE) && base) return new URL(abs.slice(location.origin.length), base).href;
       return abs;
     } catch { return null; }
+  }
+
+  // Retire les paramètres internes ajoutés par Scramjet ($io, $rfs…)
+  function cleanUrl(u) {
+    try {
+      const url = new URL(u);
+      for (const k of [...url.searchParams.keys()]) if (k.startsWith("$")) url.searchParams.delete(k);
+      let out = url.href;
+      if (!url.search) out = out.replace("?#", "#").replace(/\?$/, "");
+      return out;
+    } catch { return u; }
+  }
+
+  // Charge une adresse dans le cadre proxy d'un onglet
+  function proxyGo(tab, url) {
+    if (!tab.sj) {
+      const iframe = makeFrame();
+      tab.sj = proxy.controller.createFrame(iframe);
+      tab.frame = iframe;
+    }
+    tab.sj.go(url);
   }
 
   function updateStatus() {
@@ -243,7 +287,7 @@
 
   function render(tab, url) {
     tab.view.innerHTML = "";
-    tab.frame = null;
+    if (!proxy.on) tab.frame = null;
     if (url === "about:home") return renderHome(tab);
     if (url.startsWith(SEARCH)) {
       const q = decodeURIComponent(url.slice(SEARCH.length));
@@ -254,19 +298,30 @@
 
     const bar = document.createElement("div");
     bar.className = "loading-bar";
+    if (proxy.on) {
+      tab.pending = true; // la première adresse chargée remplace l'entrée (redirections)
+      proxyGo(tab, url);
+      const iframe = tab.frame;
+      tab.view.append(bar, iframe);
+      requestAnimationFrame(() => bar.style.width = "70%");
+      if (!iframe.__navLoad) {
+        iframe.__navLoad = true;
+        iframe.addEventListener("load", () => {
+          const b = tab.view.querySelector(".loading-bar");
+          if (b) { b.style.width = "100%"; setTimeout(() => b.style.opacity = 0, 300); }
+          hookFrame(tab, iframe);
+        });
+      }
+      return;
+    }
     const iframe = makeFrame();
     tab.view.append(bar, iframe);
     requestAnimationFrame(() => bar.style.width = "70%");
     iframe.addEventListener("load", () => {
       bar.style.width = "100%";
       setTimeout(() => bar.style.opacity = 0, 300);
-      if (proxy.on) hookFrame(tab, iframe);
     });
-    if (proxy.on) {
-      tab.frame = iframe;
-      tab.pending = true; // la première adresse chargée remplace l'entrée (redirections)
-      iframe.src = proxied(url);
-    } else {
+    {
       iframe.setAttribute("referrerpolicy", "no-referrer-when-downgrade");
       iframe.src = url;
     }
@@ -303,7 +358,7 @@
         createTab(real, { background: e.ctrlKey || e.metaKey });
       } else if (target === "_top" || target === "_parent") {
         e.preventDefault(); e.stopImmediatePropagation();
-        w.location.href = proxied(real);
+        proxyGo(tab, real);
       }
     }, true);
     doc.addEventListener("auxclick", e => {
@@ -321,7 +376,7 @@
 
   // Met à jour l'adresse, le titre et l'historique quand on navigue à l'intérieur d'une page
   function syncFrame(tab) {
-    if (!tab.frame) return;
+    if (!tab.frame || !tab.frame.isConnected) return;
     let href, title;
     try { href = tab.frame.contentWindow.location.href; title = tab.frame.contentDocument.title; } catch { return; }
     const real = realUrl(href);
@@ -339,7 +394,7 @@
     if (title && title !== tab.title) { tab.title = title; changed = true; }
     if (changed) updateChrome(tab);
   }
-  setInterval(() => tabs.forEach(t => { if (t.frame) { syncFrame(t); hookFrame(t, t.frame); } }), 800);
+  setInterval(() => tabs.forEach(t => { if (t.frame && t.frame.isConnected) { syncFrame(t); hookFrame(t, t.frame); } }), 800);
 
   function renderHome(tab) {
     const el = document.createElement("div");
@@ -383,8 +438,10 @@
   // et on les affiche nous-mêmes. Chaque résultat s'ouvre dans le navigateur.
   async function fetchResults(q, first) {
     const url = "https://www.bing.com/search?format=rss&setlang=fr&cc=FR&mkt=fr-FR&count=15&q=" + encodeURIComponent(q) + (first > 1 ? "&first=" + first : "");
-    const r = await proxy.client.fetch(url, { headers: { "Accept-Language": "fr-FR,fr;q=0.9" } });
-    const xml = new DOMParser().parseFromString(await r.text(), "text/xml");
+    const r = await proxy.transport.request(new URL(url), "GET", null,
+      [["Accept-Language", "fr-FR,fr;q=0.9"], ["Accept", "application/rss+xml,text/xml;q=0.9,*/*;q=0.8"]], undefined);
+    const text = await new Response(r.body).text();
+    const xml = new DOMParser().parseFromString(text, "text/xml");
     return [...xml.querySelectorAll("item")].map(it => ({
       title: it.querySelector("title")?.textContent || "",
       link: it.querySelector("link")?.textContent || "",
@@ -615,7 +672,7 @@
   });
   $("#btn-reload").addEventListener("click", () => {
     const t = current();
-    if (t.frame) { try { t.frame.contentWindow.location.reload(); return; } catch {} }
+    if (t.frame && t.frame.isConnected) { try { t.frame.contentWindow.location.reload(); return; } catch {} }
     render(t, t.history[t.index]);
   });
   $("#btn-home").addEventListener("click", () => navigate(current(), "about:home"));

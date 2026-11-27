@@ -20,4 +20,4 @@ En offre gratuite, il se met en veille : la première page peut mettre jusqu'à 
 
 ## Technique
 
-Interface statique (GitHub Pages) + [Ultraviolet](https://github.com/titaniumnetwork-dev/Ultraviolet) + bare-mux + epoxy-transport, et un serveur [Wisp](https://github.com/MercuryWorkshop/wisp-js) (`server/`).
+Interface statique (GitHub Pages) + [Scramjet](https://github.com/MercuryWorkshop/scramjet) (moteur de proxy, licence AGPL-3.0) + epoxy-transport, et un serveur [Wisp](https://github.com/MercuryWorkshop/wisp-js) (`server/`).
