@@ -16,7 +16,7 @@ Un navigateur web dans une page : onglets, barre d'adresse, recherche, précéde
 3. Copie l'adresse du serveur (`https://….onrender.com`) et colle-la dans ⚙ sur le site.
 
 Le serveur n'accepte que les connexions venant de `https://tipiltheglitcher.github.io` (variable `ALLOWED_ORIGINS`).
-En offre gratuite, il se met en veille : la première page peut mettre jusqu'à une minute à charger.
+Le serveur est à Francfort (région Render la plus proche de la France). En offre gratuite, il se met en veille : la première page peut mettre jusqu'à une minute à charger.
 
 ## Technique
 

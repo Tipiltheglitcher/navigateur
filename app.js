@@ -6,7 +6,9 @@
   // ======================================================================
 
   // Adresse du serveur proxy (Render). Peut aussi être réglée avec le bouton ⚙.
-  const DEFAULT_SERVER = "wss://navigateur-proxy.onrender.com/";
+  const DEFAULT_SERVER = "wss://navigateur-proxy-eu.onrender.com/"; // Render, région Francfort
+  // Anciennes adresses du serveur : remplacées automatiquement par la nouvelle
+  const OLD_SERVERS = ["wss://navigateur-proxy.onrender.com/"];
 
   // Sites qui refusent d'être affichés dans une autre page (utilisé seulement sans serveur proxy)
   const BLOCKED = [
@@ -44,6 +46,7 @@
   let engine = store.get("nav.engine", "bing");
   if (!ENGINES[engine]) engine = "bing";
   let serverUrl = store.get("nav.server", DEFAULT_SERVER);
+  if (OLD_SERVERS.includes(serverUrl)) { serverUrl = DEFAULT_SERVER; store.set("nav.server", serverUrl); }
   const SEARCH = "about:search?q=";
   const SW_VERSION = "9";
   const BASE = location.pathname.replace(/[^/]*$/, "");
