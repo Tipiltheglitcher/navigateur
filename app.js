@@ -219,7 +219,7 @@
   function errorPage(url, detail) {
     let why = "Le site n'a pas répondu correctement à travers le proxy.";
     if (/ServerStreamUnreachable|ServerStreamInvalidInfo|InvalidDnsName|WispCloseReason\(Unexpected\)|Unexpectedly closed|ENOTFOUND/i.test(detail))
-      why = "Ce site est injoignable : l'adresse n'existe pas ou le site est en panne. Vérifie qu'il n'y a pas de faute de frappe.";
+      why = "Ce site est injoignable depuis ton serveur proxy : soit l'adresse n'existe pas (vérifie l'orthographe), soit le site refuse les connexions qui viennent du serveur.";
     else if (/ServerStreamBlockedAddress/i.test(detail)) why = "Ton serveur proxy refuse cette adresse (seuls les sites web normaux sont autorisés).";
     else if (/ServerStreamConnectionRefused/i.test(detail)) why = "Le site a refusé la connexion.";
     else if (/TimedOut|timed out/i.test(detail)) why = "Le site met trop de temps à répondre. Réessaie dans un instant.";
