@@ -45,7 +45,7 @@
   if (!ENGINES[engine]) engine = "bing";
   let serverUrl = store.get("nav.server", DEFAULT_SERVER);
   const SEARCH = "about:search?q=";
-  const SW_VERSION = "8";
+  const SW_VERSION = "9";
   const BASE = location.pathname.replace(/[^/]*$/, "");
 
   const $ = s => document.querySelector(s);

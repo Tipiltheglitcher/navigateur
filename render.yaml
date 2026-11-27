@@ -1,8 +1,9 @@
 services:
   - type: web
-    name: navigateur-proxy
+    name: navigateur-proxy-eu
     runtime: node
     plan: free
+    region: frankfurt
     rootDir: server
     buildCommand: npm install
     startCommand: node server.js
