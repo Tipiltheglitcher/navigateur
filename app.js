@@ -45,7 +45,7 @@
   if (!ENGINES[engine]) engine = "bing";
   let serverUrl = store.get("nav.server", DEFAULT_SERVER);
   const SEARCH = "about:search?q=";
-  const SW_VERSION = "5";
+  const SW_VERSION = "6";
   const BASE = location.pathname.replace(/[^/]*$/, "");
 
   const $ = s => document.querySelector(s);
@@ -76,6 +76,46 @@
     });
   }
 
+  // Enveloppe le transport : si la connexion au serveur se coupe (veille, redémarrage, réseau),
+  // on recrée la connexion et on relance la requête une fois.
+  const isLinkError = e => /MuxTaskEnded|Multiplexor|Wisp\(|websocket|ws closed|WebSocket/i.test(String(e && (e.message || e)));
+  class ResilientTransport {
+    constructor(make) { this.make = make; this.inner = make(); this.ready = false; this.resetting = null; }
+    async init() { await this.inner.init(); this.ready = true; }
+    async reset(failed) {
+      if (this.inner !== failed) return;           // déjà reconnecté par une autre requête
+      if (!this.resetting) {
+        this.resetting = (async () => {
+          const t = this.make();
+          await t.init();
+          this.inner = t;
+          console.warn("Connexion au serveur proxy relancée");
+        })().finally(() => { this.resetting = null; });
+      }
+      await this.resetting;
+    }
+    async request(remote, method, body, headers, signal) {
+      // Le corps doit pouvoir être renvoyé en cas de nouvel essai
+      if (body != null && typeof body !== "string" && !(body instanceof ArrayBuffer) && !ArrayBuffer.isView(body)) {
+        body = await new Response(body).arrayBuffer();
+      }
+      const inner = this.inner;
+      try {
+        return await inner.request(remote, method, body, headers, signal);
+      } catch (e) {
+        if (!isLinkError(e) || signal?.aborted) throw e;
+        await this.reset(inner);
+        return await this.inner.request(remote, method, body, headers, signal);
+      }
+    }
+    connect(...args) {
+      const inner = this.inner;
+      const onerror = args[6];
+      args[6] = (err) => { if (isLinkError(err)) this.reset(inner).catch(() => {}); onerror(err); };
+      return inner.connect(...args);
+    }
+  }
+
   async function initProxy() {
     if (!serverUrl) return false;
     if (!("serviceWorker" in navigator)) { toast("Ton navigateur ne gère pas le mode proxy"); return false; }
@@ -95,7 +135,7 @@
       }
       const sw = reg.active;
       const { default: EpoxyTransport } = await import(BASE + "epoxy/index.mjs?v=" + SW_VERSION);
-      const transport = new EpoxyTransport({ wisp: wss });
+      const transport = new ResilientTransport(() => new EpoxyTransport({ wisp: wss }));
       await transport.init();
       const controller = new $scramjetController.Controller({
         serviceworker: sw,

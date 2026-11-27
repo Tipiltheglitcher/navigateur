@@ -5,6 +5,10 @@ import { server as wisp, logging } from "@mercuryworkshop/wisp-js/server";
 
 const PORT = Number(process.env.PORT) || 8080;
 
+// Une erreur sur une seule connexion ne doit pas faire tomber tout le serveur.
+process.on("uncaughtException", (err) => console.error("Erreur ignorée :", err?.message || err));
+process.on("unhandledRejection", (err) => console.error("Promesse rejetée ignorée :", err?.message || err));
+
 // Seuls ces sites ont le droit d'utiliser ce serveur (séparés par des virgules).
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "https://tipiltheglitcher.github.io")
   .split(",").map(s => s.trim().replace(/\/$/, "")).filter(Boolean);
@@ -32,6 +36,9 @@ server.on("upgrade", (req, socket, head) => {
   }
   wisp.routeRequest(req, socket, head);
 });
+
+server.on("clientError", (err, socket) => { try { socket.destroy(); } catch {} });
+server.keepAliveTimeout = 120000;
 
 server.listen(PORT, () => {
   console.log(`Serveur prêt sur le port ${PORT} — sites autorisés : ${ALLOWED_ORIGINS.join(", ")}`);

@@ -7,6 +7,10 @@ services:
     buildCommand: npm install
     startCommand: node server.js
     healthCheckPath: /
+    # Ne redéploie (et ne redémarre) le serveur que si son code change
+    buildFilter:
+      paths:
+        - server/**
     envVars:
       - key: ALLOWED_ORIGINS
         value: https://tipiltheglitcher.github.io
