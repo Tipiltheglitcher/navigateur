@@ -733,6 +733,8 @@ button.p{background:#6c8cff;border-color:#6c8cff;color:#fff}details{margin-top:2
       : serverUrl ? "⚠️ Serveur enregistré mais le mode proxy n'a pas démarré." + (proxy.error ? "\nDétail : " + proxy.error : "")
       : "Aucun serveur : mode simple.";
     $("#srv-restart").hidden = proxy.on || !serverUrl;
+    $("#srv-on").hidden = !!serverUrl;   // mode simple : bouton pour remettre le serveur Render
+    $("#srv-off").hidden = !serverUrl;
     m.hidden = false;
   }
 
@@ -768,7 +770,11 @@ button.p{background:#6c8cff;border-color:#6c8cff;color:#fff}details{margin-top:2
     } catch {}
     location.reload();
   });
-  $("#srv-off").addEventListener("click", () => { store.set("nav.server", ""); location.reload(); });
+  $("#srv-off").addEventListener("click", () => {
+    if (!confirm("Désactiver le mode proxy ? Les sites qui refusent l'affichage intégré s'ouvriront dans un vrai onglet.\n(Tu pourras le réactiver ici à tout moment.)")) return;
+    store.set("nav.server", ""); location.reload();
+  });
+  $("#srv-on").addEventListener("click", () => { store.set("nav.server", DEFAULT_SERVER); location.reload(); });
 
   // ======================================================================
   // Contrôles
